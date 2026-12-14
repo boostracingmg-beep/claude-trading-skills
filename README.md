@@ -169,6 +169,8 @@ Replace `trading-skills-analysis` with `trading-skills-screeners`, `trading-skil
 
 The portfolio pack also bundles `edge-candidate-agent`, which its hypothesis exporter needs at runtime. Install each skill's declared Python dependencies separately. Repository tools still need the repository they operate on: set `CLAUDE_TRADING_SKILLS_REPO` to a full checkout for the trader-memory launcher, and pass `--claude-md` and `--skills-dir` to the workflow validator when running it from a plugin cache.
 
+**External skills (not bundled):** TradingView Data API skills from a third-party repository can be installed separately; see [external-skills/tradingview-skills.md](external-skills/tradingview-skills.md). They need a paid tradingviewapi.com plan.
+
 ## Supported platforms
 
 The shared project environment supports Python **3.11 to 3.13** on Linux, Windows, and macOS. Packaged standalone skills retain a Python **3.9** source floor. A root-project combination counts as

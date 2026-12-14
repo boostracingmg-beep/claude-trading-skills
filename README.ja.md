@@ -166,6 +166,8 @@ claude plugin install trading-skills-analysis@claude-trading-skills
 
 portfolio パックには、仮説エクスポート時に必要な `edge-candidate-agent` も同梱します。各スキルが宣言する Python 依存は別途インストールしてください。リポジトリ向けのツールには操作対象のリポジトリが必要です。プラグインキャッシュから使う場合、trader-memory ランチャーでは `CLAUDE_TRADING_SKILLS_REPO` に完全なチェックアウトを指定し、ワークフロー検証では `--claude-md` と `--skills-dir` を指定してください。
 
+**外部スキル（同梱なし）：** サードパーティリポジトリの TradingView Data API スキルは別途インストールできます。[external-skills/tradingview-skills.md](external-skills/tradingview-skills.md) を参照してください。有料の tradingviewapi.com プランが必要です。
+
 ## サポート対象プラットフォーム
 
 共有プロジェクト環境は Linux / Windows / macOS 上の **Python 3.11〜3.13** をサポートします。パッケージ化された単体スキルは **Python 3.9** のソース互換性を維持します。
