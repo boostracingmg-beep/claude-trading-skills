@@ -201,7 +201,7 @@ This repository contains skills across the following areas:
 | Swing Opportunities | `vcp-screener`, `canslim-screener`, `breakout-trade-planner` |
 | Trade Planning | `position-sizer`, `technical-analyst`, `pre-trade-discipline-gate` |
 | Trade Memory | `trader-memory-core`, `signal-postmortem` |
-| Strategy Research | `backtest-expert`, `manifoldbt-backtester`, `edge-pipeline-orchestrator` |
+| Strategy Research | `backtest-expert`, `manifoldbt-backtester`, `backtesting-trading-strategies`, `edge-pipeline-orchestrator` |
 | Advanced Satellite | `parabolic-short-trade-planner`, `earnings-trade-analyzer`, `options-strategy-advisor` |
 
 The detailed catalog below is **auto-generated** from `skills-index.yaml` by `scripts/generate_catalog_from_index.py`. To update a skill's description, edit its `skills-index.yaml` entry and re-run the generator (`python3 scripts/generate_catalog_from_index.py`). For a more navigable version, use the documentation site. For an auto-generated overview of skill lifecycle, test coverage, and runtime health, see the [Quality Dashboard](https://tradermonty.github.io/claude-trading-skills/en/quality-dashboard/).
@@ -295,6 +295,7 @@ The detailed catalog below is **auto-generated** from `skills-index.yaml` by `sc
 | Skill | Summary | Integrations | Role | Status |
 |---|---|---|---|---|
 | **Backtest Expert** (`backtest-expert`) | Expert guidance for systematic backtesting of trading strategies. | `user_input` **required** | workflow_step | production |
+| **Backtesting Trading Strategies** (`backtesting-trading-strategies`) | Simulates eight built-in rule strategies (SMA/EMA crossover, RSI, MACD, Bollinger, breakout, mean reversion, momentum) over daily history, reports return, drawdown, Sharpe/Sortino and trade statistics, and grid-searches parameters. Imported from jeremylongshore/tons-of-skills-marketplace (MIT). | `yfinance` **required**, `coingecko` optional | research_only | experimental |
 | **Cross-Sectional Edge Miner** (`cross-sectional-edge-miner`) | Compare three equity signals with momentum on matched historical cohorts using rank IC, quintiles, next-open returns, costs and overlap-aware intervals. | `csv_input` **required** | research_only | experimental |
 | **Edge Candidate Agent** (`edge-candidate-agent`) | Generate and prioritize US equity long-side edge research tickets from EOD observations, then export pipeline-ready candidate specs for trade-strategy-pipeline Phase I. | `fmp` optional | workflow_step | production |
 | **Edge Concept Synthesizer** (`edge-concept-synthesizer`) | Abstract detector tickets and hints into reusable edge concepts with thesis, invalidation signals, and strategy playbooks before strategy design/export. | `local_calculation` — | internal_component | production |

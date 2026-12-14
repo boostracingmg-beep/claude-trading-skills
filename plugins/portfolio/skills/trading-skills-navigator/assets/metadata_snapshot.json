@@ -21,6 +21,30 @@
       "timeframe": "research"
     },
     {
+      "category": "strategy-research",
+      "difficulty": "intermediate",
+      "display_name": "Backtesting Trading Strategies",
+      "id": "backtesting-trading-strategies",
+      "integrations": [
+        {
+          "id": "yfinance",
+          "requirement": "required",
+          "type": "market_data"
+        },
+        {
+          "id": "coingecko",
+          "requirement": "optional",
+          "type": "market_data"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "experimental",
+      "summary": "Simulates eight built-in rule strategies (SMA/EMA crossover, RSI, MACD, Bollinger, breakout, mean reversion, momentum) over daily history, reports return, drawdown, Sharpe/Sortino and trade statistics, and grid-searches parameters. Imported from jeremylongshore/tons-of-skills-marketplace (MIT).",
+      "timeframe": "research"
+    },
+    {
       "category": "market-regime",
       "difficulty": "intermediate",
       "display_name": "Breadth Chart Analyst",

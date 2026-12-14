@@ -232,6 +232,7 @@ The table below is **auto-generated** from `skills-index.yaml` by `scripts/gener
 | Skill | FMP API | FINVIZ Elite | Alpaca | Notes |
 |-------|---------|--------------|--------|-------|
 | **Backtest Expert** | ❌ Not used | ❌ Not used | ❌ Not used | User provides strategy parameters |
+| **Backtesting Trading Strategies** | ❌ Not used | ❌ Not used | ❌ Not used | Keyless Yahoo Finance daily history via yfinance, cached locally; Free public API, no key; close-only crypto history for fetch_data.py --source coingecko |
 | **Breadth Chart Analyst** | ❌ Not used | ❌ Not used | ❌ Not used | Chart screenshot input |
 | **Breakout Breadth Analyzer** | 🟡 Optional | ❌ Not used | ❌ Not used | Optional daily update of split-adjusted daily bars using FMP_API_KEY, cached locally |
 | **Breakout Trade Planner** | ❌ Not used | ❌ Not used | ❌ Not used | Consumes VCP screener output; pure calculation + Alpaca order templates |

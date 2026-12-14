@@ -3,7 +3,7 @@ layout: default
 title: "Dividend Growth Ranker"
 grand_parent: 日本語
 parent: スキルガイド
-nav_order: 18
+nav_order: 19
 lang_peer: /en/skills/dividend-growth-ranker/
 permalink: /ja/skills/dividend-growth-ranker/
 generated: true
