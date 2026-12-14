@@ -1,0 +1,206 @@
+"""Confluence strategy: trend + Fibonacci pullback + momentum (+ fundamentals).
+
+Long-only. A setup needs all of:
+  * Trend: close > SMA(slow) and SMA(fast) > SMA(slow)
+  * Fibonacci: last swing is up, and the bar dipped into the 38.2%-61.8%
+    retracement zone and closed back above the 61.8% level
+  * Confirmation: bullish bar (close > open and close > previous close),
+    RSI inside [rsi_min, rsi_max]
+Stop: below the 78.6% retracement (minus an ATR buffer).
+Target: Fibonacci extension of the swing (default 1.272).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import pandas as pd
+
+from autotrader import indicators as ind
+from autotrader.config import StrategyConfig
+from autotrader.fibonacci import FibLevels, fib_levels, find_last_swing
+
+
+@dataclass
+class Analysis:
+    symbol: str
+    date: pd.Timestamp
+    close: float
+    score: float = 0.0
+    technical_score: float = 0.0
+    fundamental_score: float | None = None
+    trend_ok: bool = False
+    fib_ok: bool = False
+    confirm_ok: bool = False
+    rsi: float | None = None
+    atr: float | None = None
+    fib: FibLevels | None = None
+    entry: float | None = None
+    stop: float | None = None
+    target: float | None = None
+    reward_risk: float | None = None
+    is_signal: bool = False
+    reasons: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "symbol": self.symbol,
+            "date": str(self.date.date()),
+            "close": round(self.close, 4),
+            "score": round(self.score, 1),
+            "technical_score": round(self.technical_score, 1),
+            "fundamental_score": self.fundamental_score,
+            "trend_ok": self.trend_ok,
+            "fib_ok": self.fib_ok,
+            "confirm_ok": self.confirm_ok,
+            "rsi": None if self.rsi is None else round(self.rsi, 1),
+            "atr": None if self.atr is None else round(self.atr, 4),
+            "entry": None if self.entry is None else round(self.entry, 4),
+            "stop": None if self.stop is None else round(self.stop, 4),
+            "target": None if self.target is None else round(self.target, 4),
+            "reward_risk": None if self.reward_risk is None else round(self.reward_risk, 2),
+            "is_signal": self.is_signal,
+            "fib": None if self.fib is None else self.fib.to_dict(),
+            "reasons": self.reasons,
+        }
+
+
+class FeatureCache:
+    """Precomputes indicator series once per symbol (backtests reuse it)."""
+
+    def __init__(self, df: pd.DataFrame, cfg: StrategyConfig):
+        close = df["close"]
+        self.df = df
+        self.sma_fast = ind.sma(close, cfg.trend_fast)
+        self.sma_slow = ind.sma(close, cfg.trend_slow)
+        self.rsi = ind.rsi(close, cfg.rsi_period)
+        self.atr = ind.atr(df, cfg.atr_period)
+        self.macd_hist = ind.macd(close)["hist"]
+
+
+class ConfluenceStrategy:
+    name = "fib_trend_confluence"
+
+    def __init__(self, cfg: StrategyConfig | None = None):
+        self.cfg = cfg or StrategyConfig()
+
+    @property
+    def warmup(self) -> int:
+        return max(self.cfg.trend_slow, self.cfg.swing_lookback) + 5
+
+    def analyze(
+        self,
+        symbol: str,
+        df: pd.DataFrame,
+        fundamental_score: float | None = None,
+        features: FeatureCache | None = None,
+        i: int | None = None,
+    ) -> Analysis:
+        """Analyze bar ``i`` (default: last bar) using only data up to that bar."""
+        cfg = self.cfg
+        i = len(df) - 1 if i is None else i
+        features = features or FeatureCache(df, cfg)
+        bar = df.iloc[i]
+        a = Analysis(symbol=symbol, date=df.index[i], close=float(bar["close"]))
+        a.fundamental_score = fundamental_score
+        if i + 1 < self.warmup:
+            a.reasons.append("not enough history")
+            return a
+
+        sma_f = features.sma_fast.iloc[i]
+        sma_s = features.sma_slow.iloc[i]
+        a.rsi = float(features.rsi.iloc[i])
+        a.atr = float(features.atr.iloc[i])
+        hist_now = features.macd_hist.iloc[i]
+        hist_prev = features.macd_hist.iloc[i - 1]
+        prev_close = float(df["close"].iloc[i - 1])
+
+        # --- Trend (0-35)
+        trend_pts = 0.0
+        if a.close > sma_s:
+            trend_pts += 15
+        if sma_f > sma_s:
+            trend_pts += 10
+        if a.close > sma_f:
+            trend_pts += 5
+        if features.sma_slow.iloc[i] > features.sma_slow.iloc[i - 20]:
+            trend_pts += 5
+        a.trend_ok = bool(a.close > sma_s and sma_f > sma_s)
+        if not a.trend_ok:
+            a.reasons.append("trend filter failed (price/SMA50 not above SMA200)")
+
+        # --- Fibonacci (0-35). The swing excludes the current bar.
+        fib_pts = 0.0
+        swing = find_last_swing(df.iloc[:i], cfg.swing_lookback)
+        if swing is not None and swing.is_up:
+            levels = fib_levels(swing)
+            a.fib = levels
+            zone_low, zone_high = levels.zone(0.382, 0.618)
+            touched = float(bar["low"]) <= zone_high
+            held = a.close >= levels.retracements[0.618]
+            not_broken = float(bar["low"]) >= levels.retracements[0.786]
+            if touched:
+                fib_pts += 15
+            if held:
+                fib_pts += 10
+            if not_broken:
+                fib_pts += 10
+            a.fib_ok = bool(touched and held and a.close <= swing.high)
+            if not a.fib_ok:
+                a.reasons.append("price not bouncing in the 38.2%-61.8% Fibonacci zone")
+        else:
+            a.reasons.append("no recent Fibonacci upswing")
+
+        # --- Momentum / confirmation (0-30)
+        mom_pts = 0.0
+        bullish = a.close > float(bar["open"]) and a.close > prev_close
+        rsi_ok = cfg.rsi_min <= a.rsi <= cfg.rsi_max
+        if bullish:
+            mom_pts += 12
+        if rsi_ok:
+            mom_pts += 10
+        if pd.notna(hist_now) and pd.notna(hist_prev) and hist_now > hist_prev:
+            mom_pts += 8
+        a.confirm_ok = bool(bullish and rsi_ok)
+        if not a.confirm_ok:
+            a.reasons.append("no bullish confirmation (candle/RSI)")
+
+        a.technical_score = trend_pts + fib_pts + mom_pts
+        if cfg.use_fundamentals and fundamental_score is not None:
+            a.score = 0.8 * a.technical_score + 0.2 * fundamental_score
+            if fundamental_score < cfg.min_fundamental_score:
+                a.reasons.append(f"fundamental score {fundamental_score} below minimum")
+        else:
+            a.score = a.technical_score
+
+        if a.fib is not None and a.atr and a.atr > 0:
+            a.entry = a.close
+            a.stop = a.fib.retracements[0.786] - cfg.stop_atr_buffer * a.atr
+            a.target = a.fib.extensions.get(cfg.target_extension) or a.fib.extensions[1.272]
+            risk = a.entry - a.stop
+            if risk > 0:
+                a.reward_risk = (a.target - a.entry) / risk
+            else:
+                a.reasons.append("invalid stop above entry")
+
+        fund_ok = (
+            not cfg.use_fundamentals
+            or fundamental_score is None
+            or fundamental_score >= cfg.min_fundamental_score
+        )
+        rr_ok = a.reward_risk is not None and a.reward_risk >= cfg.min_reward_risk
+        if a.reward_risk is not None and not rr_ok:
+            a.reasons.append(f"reward/risk {a.reward_risk:.2f} below {cfg.min_reward_risk}")
+        if a.score < cfg.min_score:
+            a.reasons.append(f"score {a.score:.0f} below {cfg.min_score:.0f}")
+        a.is_signal = bool(
+            a.trend_ok
+            and a.fib_ok
+            and a.confirm_ok
+            and rr_ok
+            and fund_ok
+            and a.score >= cfg.min_score
+        )
+        if a.is_signal:
+            a.reasons = ["BUY: trend + Fibonacci pullback + confirmation"]
+        return a

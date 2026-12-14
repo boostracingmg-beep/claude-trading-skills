@@ -1,0 +1,146 @@
+"""Configuration: YAML file + safe defaults. Paper trading is the default."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import yaml
+
+LIVE_ACK_ENV = "AUTOTRADER_ALLOW_LIVE"
+LIVE_ACK_VALUE = "yes-i-accept-the-risk"
+
+
+class ConfigError(ValueError):
+    pass
+
+
+@dataclass
+class StrategyConfig:
+    swing_lookback: int = 60
+    trend_fast: int = 50
+    trend_slow: int = 200
+    rsi_period: int = 14
+    rsi_min: float = 35.0
+    rsi_max: float = 70.0
+    atr_period: int = 14
+    stop_atr_buffer: float = 0.5
+    target_extension: float = 1.272
+    min_reward_risk: float = 1.5
+    min_score: float = 65.0
+    use_fundamentals: bool = True
+    min_fundamental_score: float = 40.0
+
+
+@dataclass
+class RiskConfig:
+    risk_per_trade_pct: float = 1.0
+    max_position_pct: float = 15.0
+    max_open_positions: int = 6
+    max_order_notional: float = 5_000.0
+    max_orders_per_day: int = 10
+    daily_loss_limit_pct: float = 3.0
+    max_drawdown_pct: float = 15.0
+    kill_switch_file: str = "state/KILL_SWITCH"
+    flatten_on_kill: bool = True
+
+
+@dataclass
+class ExitConfig:
+    breakeven_at_r: float = 1.0
+    trail_atr_mult: float = 3.0
+    max_holding_days: int = 40
+
+
+@dataclass
+class BrokerConfig:
+    name: str = "paper"  # "paper" or "alpaca"
+    mode: str = "paper"  # "paper" or "live"
+    live_enabled: bool = False
+    paper_starting_cash: float = 100_000.0
+    commission_per_share: float = 0.0
+    slippage_bps: float = 5.0
+
+
+@dataclass
+class AppConfig:
+    universe: list[str] = field(
+        default_factory=lambda: ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "JPM", "XOM"]
+    )
+    benchmark: str = "SPY"
+    data_dir: str = "state/data"
+    state_dir: str = "state"
+    journal_path: str = "state/journal.sqlite"
+    strategy: StrategyConfig = field(default_factory=StrategyConfig)
+    risk: RiskConfig = field(default_factory=RiskConfig)
+    exits: ExitConfig = field(default_factory=ExitConfig)
+    broker: BrokerConfig = field(default_factory=BrokerConfig)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    def validate(self) -> None:
+        r = self.risk
+        if not 0 < r.risk_per_trade_pct <= 5:
+            raise ConfigError("risk.risk_per_trade_pct must be in (0, 5]")
+        if not 0 < r.max_position_pct <= 100:
+            raise ConfigError("risk.max_position_pct must be in (0, 100]")
+        if r.max_open_positions < 1:
+            raise ConfigError("risk.max_open_positions must be >= 1")
+        if r.max_order_notional <= 0:
+            raise ConfigError("risk.max_order_notional must be > 0")
+        if self.broker.name not in ("paper", "alpaca"):
+            raise ConfigError("broker.name must be 'paper' or 'alpaca'")
+        if self.broker.mode not in ("paper", "live"):
+            raise ConfigError("broker.mode must be 'paper' or 'live'")
+        if not self.universe:
+            raise ConfigError("universe must list at least one symbol")
+
+
+def assert_live_allowed(cfg: AppConfig) -> None:
+    """Live trading needs BOTH the config flag and an explicit env acknowledgement."""
+    if cfg.broker.mode != "live":
+        return
+    if not cfg.broker.live_enabled:
+        raise ConfigError("broker.mode is 'live' but broker.live_enabled is false")
+    if os.environ.get(LIVE_ACK_ENV) != LIVE_ACK_VALUE:
+        raise ConfigError(
+            f"live trading refused: set {LIVE_ACK_ENV}={LIVE_ACK_VALUE} to confirm you accept "
+            "the risk of real-money losses"
+        )
+
+
+def _merge(dc_type, data: dict | None):
+    data = data or {}
+    known = {f for f in dc_type.__dataclass_fields__}
+    unknown = set(data) - known
+    if unknown:
+        raise ConfigError(f"unknown keys for {dc_type.__name__}: {sorted(unknown)}")
+    return dc_type(**data)
+
+
+def load_config(path: str | Path | None) -> AppConfig:
+    if path is None:
+        cfg = AppConfig()
+    else:
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        nested = {
+            "strategy": StrategyConfig,
+            "risk": RiskConfig,
+            "exits": ExitConfig,
+            "broker": BrokerConfig,
+        }
+        kwargs = {}
+        for key, value in raw.items():
+            if key in nested:
+                kwargs[key] = _merge(nested[key], value)
+            elif key in AppConfig.__dataclass_fields__:
+                kwargs[key] = value
+            else:
+                raise ConfigError(f"unknown config key: {key}")
+        if "universe" in kwargs:
+            kwargs["universe"] = [str(s).upper() for s in kwargs["universe"]]
+        cfg = AppConfig(**kwargs)
+    cfg.validate()
+    return cfg

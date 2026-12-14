@@ -1,0 +1,41 @@
+# Copy to config.yaml and adjust. Paper trading is the default.
+# API keys are NEVER stored here: use environment variables.
+universe: [AAPL, MSFT, NVDA, AMZN, GOOGL, META, JPM, XOM, UNH, COST]
+benchmark: SPY
+data_dir: state/data
+state_dir: state
+journal_path: state/journal.sqlite
+
+strategy:
+  swing_lookback: 60        # bars used to find the last swing for Fibonacci
+  trend_fast: 50
+  trend_slow: 200
+  target_extension: 1.272   # Fibonacci extension used as take-profit
+  min_reward_risk: 1.5
+  min_score: 65
+  use_fundamentals: true    # live/paper only; ignored in backtests
+  min_fundamental_score: 40
+
+risk:
+  risk_per_trade_pct: 1.0   # loss at the stop, % of equity
+  max_position_pct: 15
+  max_open_positions: 6
+  max_order_notional: 5000  # hard cap per order, in USD
+  max_orders_per_day: 10
+  daily_loss_limit_pct: 3   # circuit breaker
+  max_drawdown_pct: 15      # circuit breaker
+  kill_switch_file: state/KILL_SWITCH
+  flatten_on_kill: true
+
+exits:
+  breakeven_at_r: 1.0
+  trail_atr_mult: 3.0
+  max_holding_days: 40
+
+broker:
+  name: paper               # paper (local simulator) | alpaca
+  mode: paper               # paper | live  (live also needs live_enabled + env ack)
+  live_enabled: false
+  paper_starting_cash: 100000
+  slippage_bps: 5
+  commission_per_share: 0

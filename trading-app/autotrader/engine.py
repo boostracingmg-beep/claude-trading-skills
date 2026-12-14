@@ -1,0 +1,209 @@
+"""Trading engine: one daily cycle of manage-exits -> scan -> size -> guard -> order.
+
+Run it once per day after the US close (or before the open). It works on
+completed daily bars, matching the backtest. Every new entry passes the
+RiskGuard; exits are always allowed so risk can be reduced even when trading
+is halted.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+
+import pandas as pd
+
+from autotrader.brokers.base import Broker
+from autotrader.config import AppConfig
+from autotrader.fundamentals import fetch_fundamentals, score_fundamentals
+from autotrader.journal import Journal
+from autotrader.positions import ManagedPosition, evaluate_bar, ratchet_stop
+from autotrader.risk import RiskGuard, size_position
+from autotrader.strategy import Analysis, ConfluenceStrategy, FeatureCache
+
+
+@dataclass
+class CycleReport:
+    as_of: str
+    halted: str = ""
+    exits: list[dict] = field(default_factory=list)
+    entries: list[dict] = field(default_factory=list)
+    skipped: list[dict] = field(default_factory=list)
+    analyses: list[dict] = field(default_factory=list)
+    equity: float = 0.0
+
+
+class TradingEngine:
+    def __init__(
+        self,
+        cfg: AppConfig,
+        broker: Broker,
+        provider,
+        journal: Journal,
+        guard: RiskGuard,
+        fundamentals_fn=None,
+    ):
+        self.cfg = cfg
+        self.broker = broker
+        self.provider = provider
+        self.journal = journal
+        self.guard = guard
+        self.strategy = ConfluenceStrategy(cfg.strategy)
+        self.fundamentals_fn = fundamentals_fn or (
+            lambda s: score_fundamentals(fetch_fundamentals(s))[0]
+        )
+
+    def _history(self, symbol: str, as_of: date) -> pd.DataFrame | None:
+        try:
+            df = self.provider.history(symbol, end=as_of)
+        except Exception as exc:  # one bad symbol must not stop the cycle
+            self.journal.event(f"data error {symbol}: {exc}", "warning")
+            return None
+        return df if len(df) else None
+
+    def _flatten(self, report: CycleReport, prices: dict[str, float], reason: str) -> None:
+        managed = self.journal.load_positions()
+        for res in self.broker.close_all(prices, reason):
+            self.journal.order(res, prices.get(res.symbol))
+            if res.ok and res.symbol in managed:
+                px = res.fill_price or prices.get(res.symbol, managed[res.symbol].entry_price)
+                self.journal.close_trade(managed[res.symbol], report.as_of, px, reason)
+            report.exits.append({"symbol": res.symbol, "ok": res.ok, "reason": reason})
+
+    def run_once(self, as_of: date | None = None) -> CycleReport:
+        as_of = as_of or date.today()
+        report = CycleReport(as_of=as_of.isoformat())
+        histories: dict[str, pd.DataFrame] = {}
+        held = {p.symbol for p in self.broker.get_positions()}
+        for sym in sorted(set(self.cfg.universe) | held):
+            df = self._history(sym, as_of)
+            if df is not None:
+                histories[sym] = df
+        prices = {s: float(df["close"].iloc[-1]) for s, df in histories.items()}
+        if hasattr(self.broker, "mark"):
+            self.broker.mark(prices)
+
+        account = self.broker.get_account()
+        self.guard.update_equity(account.equity, as_of)
+        self.journal.equity(account.equity, account.cash, report.as_of)
+
+        # Kill switch: halt everything and optionally flatten.
+        if self.guard.kill_switch_engaged():
+            report.halted = "kill switch engaged"
+            self.journal.event("kill switch engaged: no new trades", "critical")
+            if self.cfg.risk.flatten_on_kill:
+                self._flatten(report, prices, "kill_switch")
+            report.equity = self.broker.get_account().equity
+            return report
+
+        self._manage_exits(report, histories)
+        if self.guard.state.breaker_tripped:
+            report.halted = f"circuit breaker: {self.guard.state.breaker_reason}"
+            self.journal.event(report.halted, "critical")
+        else:
+            self._scan_and_enter(report, histories)
+        report.equity = self.broker.get_account().equity
+        return report
+
+    def _manage_exits(self, report: CycleReport, histories: dict[str, pd.DataFrame]) -> None:
+        managed = self.journal.load_positions()
+        broker_syms = {p.symbol for p in self.broker.get_positions()}
+        for sym, pos in list(managed.items()):
+            if sym not in broker_syms:
+                # Closed at the broker (e.g. server-side bracket stop/target fired).
+                self.journal.event(f"{sym} no longer held at broker; closing in journal")
+                df = histories.get(sym)
+                px = float(df["close"].iloc[-1]) if df is not None else pos.entry_price
+                self.journal.close_trade(pos, report.as_of, px, "closed_at_broker")
+                continue
+            df = histories.get(sym)
+            if df is None:
+                continue
+            bar = df.iloc[-1]
+            if str(df.index[-1].date()) <= pos.entry_date:
+                continue  # entered on this bar; manage from the next one
+            dec = evaluate_bar(
+                pos,
+                float(bar["open"]),
+                float(bar["high"]),
+                float(bar["low"]),
+                float(bar["close"]),
+                self.cfg.exits,
+            )
+            if dec.exit:
+                res = self.broker.close_position(sym, float(bar["close"]), dec.reason)
+                self.journal.order(res, float(bar["close"]))
+                if res.ok:
+                    px = res.fill_price or float(bar["close"])
+                    self.journal.close_trade(pos, report.as_of, px, dec.reason)
+                report.exits.append(
+                    {"symbol": sym, "ok": res.ok, "reason": dec.reason, "msg": res.message}
+                )
+            else:
+                feats = FeatureCache(df, self.cfg.strategy)
+                ratchet_stop(pos, float(bar["close"]), float(feats.atr.iloc[-1]), self.cfg.exits)
+                self.journal.save_position(pos)
+
+    def _scan_and_enter(self, report: CycleReport, histories: dict[str, pd.DataFrame]) -> None:
+        candidates: list[Analysis] = []
+        held_now = {p.symbol for p in self.broker.get_positions()}
+        for sym in self.cfg.universe:
+            df = histories.get(sym)
+            if df is None:
+                continue
+            fscore = None
+            if self.cfg.strategy.use_fundamentals:
+                fscore = self.fundamentals_fn(sym)
+            a = self.strategy.analyze(sym, df, fundamental_score=fscore)
+            report.analyses.append(a.to_dict())
+            self.journal.signal(a.to_dict())
+            if a.is_signal and sym not in held_now:
+                candidates.append(a)
+        candidates.sort(key=lambda a: a.score, reverse=True)
+
+        for a in candidates:
+            account = self.broker.get_account()
+            held = {p.symbol for p in self.broker.get_positions()}
+            qty = size_position(
+                account.equity, a.entry, a.stop, self.cfg.risk, account.buying_power
+            )
+            ok, why = self.guard.can_open(a.symbol, qty, a.entry, account.equity, held)
+            if not ok:
+                report.skipped.append({"symbol": a.symbol, "reason": why})
+                self.journal.event(f"skip {a.symbol}: {why}")
+                continue
+            res = self.broker.buy(
+                a.symbol,
+                qty,
+                a.entry,
+                stop_loss=a.stop,
+                take_profit=a.target,
+                client_order_id=f"at-{a.symbol}-{report.as_of}",
+            )
+            self.guard.record_order()
+            self.journal.order(res, a.entry)
+            if not res.ok:
+                report.skipped.append({"symbol": a.symbol, "reason": res.message})
+                continue
+            fill = res.fill_price or a.entry
+            pos = ManagedPosition(
+                symbol=a.symbol,
+                qty=qty,
+                entry_price=fill,
+                entry_date=report.as_of,
+                stop=a.stop,
+                target=a.target,
+                initial_stop=a.stop,
+                highest_close=a.close,
+            )
+            self.journal.save_position(pos)
+            report.entries.append(
+                {
+                    "symbol": a.symbol,
+                    "qty": qty,
+                    "entry": round(fill, 2),
+                    "stop": round(a.stop, 2),
+                    "target": round(a.target, 2),
+                    "score": round(a.score, 1),
+                }
+            )
