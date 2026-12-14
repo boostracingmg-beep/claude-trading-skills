@@ -1306,6 +1306,34 @@ skills:
   - round_trip_statistics
   - backtest_expert_inputs
   workflows: []
+- id: backtesting-trading-strategies
+  display_name: Backtesting Trading Strategies
+  category: strategy-research
+  status: experimental
+  operational_role:
+    type: research_only
+  summary: Simulates eight built-in rule strategies (SMA/EMA crossover, RSI, MACD, Bollinger, breakout, mean reversion, momentum) over daily history, reports return, drawdown, Sharpe/Sortino and trade statistics, and grid-searches parameters. Imported from jeremylongshore/tons-of-skills-marketplace (MIT).
+  timeframe: research
+  difficulty: intermediate
+  integrations:
+  - id: yfinance
+    type: market_data
+    requirement: required
+    note: Keyless Yahoo Finance daily history via yfinance, cached locally
+  - id: coingecko
+    type: market_data
+    requirement: optional
+    note: Free public API, no key; close-only crypto history for fetch_data.py --source coingecko
+  inputs:
+  - symbol
+  - strategy_name
+  - strategy_parameters
+  outputs:
+  - backtest_report
+  - performance_metrics
+  - trade_log
+  - equity_curve
+  workflows: []
 - id: market-breadth-analyzer
   display_name: Market Breadth Analyzer
   category: market-regime

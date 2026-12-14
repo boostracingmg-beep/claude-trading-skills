@@ -19,7 +19,7 @@ generated: true
 
 | 合計 | 本番 | ベータ | 知識のみ | 実行可能 | テストあり | テストなし |
 |---:|---:|---:|---:|---:|---:|---:|
-| 83 | 63 | 15 | 3 | 80 | 80 | 0 |
+| 84 | 63 | 15 | 3 | 81 | 81 | 0 |
 
 ## テストカバレッジ
 
@@ -38,7 +38,7 @@ generated: true
 | FMP | 34 |
 | FINVIZ | 4 |
 | ALPACA | 2 |
-| その他の外部プロバイダ | 8 |
+| その他の外部プロバイダ | 9 |
 | オフライン（外部データなし） | 39 |
 
 ## ベータパイプライン
@@ -66,6 +66,7 @@ generated: true
 | スキル | ステータス | 実行可能 | テスト | カバレッジ |
 |---|---|---|---|---|
 | **Backtest Expert** (`backtest-expert`) | 本番 | はい | はい | 87.4% |
+| **Backtesting Trading Strategies** (`backtesting-trading-strategies`) | その他 (experimental) | はい | はい | not yet measured |
 | **Breadth Chart Analyst** (`breadth-chart-analyst`) | 本番 | はい | はい | 99.2% |
 | **Breakout Breadth Analyzer** (`breakout-breadth-analyzer`) | その他 (experimental) | はい | はい | not yet measured |
 | **Breakout Trade Planner** (`breakout-trade-planner`) | 本番 | はい | はい | 83.2% |

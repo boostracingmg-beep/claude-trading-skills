@@ -19,7 +19,7 @@ Snapshot as of: `2026-11-17T15:35:54Z`
 
 | Total | production | beta | Knowledge-only | Executable | With tests | Without tests |
 |---:|---:|---:|---:|---:|---:|---:|
-| 83 | 63 | 15 | 3 | 80 | 80 | 0 |
+| 84 | 63 | 15 | 3 | 81 | 81 | 0 |
 
 ## Test coverage
 
@@ -38,7 +38,7 @@ Snapshot as of: `2026-11-17T15:35:54Z`
 | FMP | 34 |
 | FINVIZ | 4 |
 | ALPACA | 2 |
-| other external provider | 8 |
+| other external provider | 9 |
 | offline (no external data source) | 39 |
 
 ## Beta pipeline
@@ -66,6 +66,7 @@ Snapshot as of: `2026-11-17T15:35:54Z`
 | Skill | Status | Executable | Tests | Coverage |
 |---|---|---|---|---|
 | **Backtest Expert** (`backtest-expert`) | production | yes | yes | 87.4% |
+| **Backtesting Trading Strategies** (`backtesting-trading-strategies`) | other (experimental) | yes | yes | not yet measured |
 | **Breadth Chart Analyst** (`breadth-chart-analyst`) | production | yes | yes | 99.2% |
 | **Breakout Breadth Analyzer** (`breakout-breadth-analyzer`) | other (experimental) | yes | yes | not yet measured |
 | **Breakout Trade Planner** (`breakout-trade-planner`) | production | yes | yes | 83.2% |

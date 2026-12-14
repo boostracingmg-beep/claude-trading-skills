@@ -23,6 +23,11 @@
   ],
   "exceptions": [
     {
+      "path": "skills/backtesting-trading-strategies/scripts/fetch_data.py",
+      "line": "url = f\"https://api.coingecko.com/api/v3/coins/{coin_id}/market_chart\"",
+      "reason": "CoinGecko API version 3, a different provider; not an FMP legacy endpoint."
+    },
+    {
       "path": "skills/canslim-screener/scripts/calculators/institutional_calculator.py",
       "line": "# ownership endpoints return 402 \"Restricted\" and the legacy /api/v3",
       "reason": "Historical schema/endpoint explanation only; no legacy request or fallback is executed by this reference."
