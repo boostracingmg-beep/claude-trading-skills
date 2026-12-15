@@ -206,10 +206,29 @@ def run_scan(cfg: AppConfig, base: Path, source: str, symbols=None, fundamentals
     )
     from autotrader.data import parallel_map
 
+    news = _news(cfg, source)
+    from autotrader.assets import asset_class
+    from autotrader.shorts import evaluate_short
+
     def one(s):
         df = provider.history(s, end=date.today())
         fscore = fund_fn(s) if (cfg.strategy.use_fundamentals and fund_fn) else None
-        return strategy.analyze(s, df, fscore).to_dict()
+        row = strategy.analyze(s, df, fscore).to_dict()
+        sc = cfg.shorts
+        if (
+            news is not None
+            and fscore is not None
+            and fscore <= sc.max_fundamental
+            and asset_class(s) in sc.markets
+        ):
+            n = news.score(s, sc.min_headlines)
+            short = evaluate_short(s, df, fscore, n.score, n.scored, sc, cfg.strategy.atr_period)
+            row["news_score"] = n.score
+            row["short_signal"] = short.is_signal
+            if short.is_signal:
+                row.update(stop=short.stop, target=short.target)
+            row["reasons"] = short.reasons + row["reasons"]
+        return row
 
     # All symbols at once: data and fundamentals are network bound.
     results, errors = parallel_map(one, [x.upper() for x in (symbols or cfg.universe)])
@@ -255,7 +274,17 @@ def make_engine(cfg: AppConfig, base: Path, source: str):
         fundamentals_fn=make_fundamentals_fn(
             make_macro(cfg, base), cache_dir=base / cfg.state_dir / "fundamentals"
         ),
+        news=_news(cfg, source),
     )
+
+
+def _news(cfg: AppConfig, source: str):
+    """Yahoo headlines for short decisions (live data only; none for CSV tests)."""
+    if not cfg.shorts.enabled or source != "yahoo":
+        return None
+    from autotrader.news import YahooNews
+
+    return YahooNews()
 
 
 def cmd_run(cfg: AppConfig, args, base: Path) -> int:

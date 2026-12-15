@@ -152,6 +152,31 @@ anterior. Assim você vê se a estratégia está piorando. O histórico fica em
 No agendador do Windows, `python -m autotrader run` também roda o backtest
 (use `--no-backtest` para pular).
 
+### Vendas (short): só fundamentos + notícias
+
+O gráfico **não** decide uma venda. Ela só abre quando:
+
+| Confluência de venda | Pontos |
+|---|---|
+| Fundamentos negativos (nota ≤ 35) | 2 |
+| Fundamentos muito negativos (≤ 20) | +1 |
+| Notícias negativas (nota ≤ 40, pelo menos 3 manchetes) | 1 |
+| Notícias muito negativas (≤ 25) | +1 |
+
+É preciso ter fundamentos negativos **e** notícias negativas (3 de 5). O risco é
+0,5% com 3 pontos, 0,75% com 4 e 1% com 5. O stop fica 2 ATR acima da entrada
+(o gráfico só mede a volatilidade) e o alvo fica 2× essa distância abaixo. Os
+mesmos limites, circuit breaker e kill switch valem para as vendas.
+
+- **Notícias:** manchetes do Yahoo Finance (grátis), com uma lista de palavras
+  positivas e negativas do mercado. É simples: lê palavras, não entende ironia.
+- **Ações:** papel local ou Alpaca (conta margem; só ativos "shortable" e
+  "easy to borrow"; sem frações).
+- **Forex:** vender o par é natural (papel local, MT5 demo ou OANDA practice).
+- **Cripto:** sem venda (a Alpaca não permite short de cripto).
+- **Backtest:** as vendas ficam de fora, porque não há arquivo histórico de
+  notícias grátis. O resultado delas só vai aparecer na conta de papel.
+
 ### Saída
 
 Stop, alvo, stop no zero a zero após 1R de lucro, trailing de 3 ATR a partir da

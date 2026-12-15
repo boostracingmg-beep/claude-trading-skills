@@ -48,7 +48,44 @@ class PaperBroker(Broker):
     def get_account(self) -> Account:
         value = sum(p["qty"] * self.marks.get(s, p["avg"]) for s, p in self.positions.items())
         equity = self.cash + value
-        return Account(equity=equity, cash=self.cash, buying_power=max(self.cash, 0.0))
+        # Short sale proceeds sit in cash but are owed back: never spend them (no leverage).
+        owed = sum(
+            -p["qty"] * self.marks.get(s, p["avg"])
+            for s, p in self.positions.items()
+            if p["qty"] < 0
+        )
+        return Account(equity=equity, cash=self.cash, buying_power=max(self.cash - 2 * owed, 0.0))
+
+    def supports_short(self, symbol: str) -> bool:
+        return True  # simulated; which markets may short is decided by the config
+
+    def sell_short(
+        self, symbol, qty, ref_price, stop_loss=None, take_profit=None, client_order_id=""
+    ):
+        if qty <= 0:
+            return OrderResult(
+                ok=False, symbol=symbol, side="sell_short", message="qty must be > 0"
+            )
+        if symbol in self.positions:
+            return OrderResult(ok=False, symbol=symbol, side="sell_short", message="already held")
+        fill = ref_price * (1 - self.slippage)
+        if qty * fill > self.get_account().buying_power + 1e-9:
+            return OrderResult(
+                ok=False, symbol=symbol, side="sell_short", message="insufficient buying power"
+            )
+        self.cash += qty * fill - qty * self.commission
+        self.positions[symbol] = {"qty": -qty, "avg": fill}
+        self.marks[symbol] = ref_price
+        self._save()
+        return OrderResult(
+            True,
+            client_order_id or uuid.uuid4().hex[:12],
+            symbol,
+            "sell_short",
+            qty,
+            fill,
+            "filled",
+        )
 
     def get_positions(self) -> list[BrokerPosition]:
         return [
@@ -59,9 +96,13 @@ class PaperBroker(Broker):
     def buy(self, symbol, qty, ref_price, stop_loss=None, take_profit=None, client_order_id=""):
         if qty <= 0:
             return OrderResult(ok=False, symbol=symbol, side="buy", message="qty must be > 0")
+        if self.positions.get(symbol, {}).get("qty", 0) < 0:
+            return OrderResult(
+                ok=False, symbol=symbol, side="buy", message="short open; close it first"
+            )
         fill = ref_price * (1 + self.slippage)
         cost = qty * fill + qty * self.commission
-        if cost > self.cash + 1e-9:
+        if cost > self.get_account().buying_power + 1e-9:
             return OrderResult(ok=False, symbol=symbol, side="buy", message="insufficient cash")
         self.cash -= cost
         pos = self.positions.get(symbol)
@@ -81,10 +122,18 @@ class PaperBroker(Broker):
         pos = self.positions.pop(symbol, None)
         if not pos:
             return OrderResult(ok=False, symbol=symbol, side="sell", message="no position")
-        fill = ref_price * (1 - self.slippage)
-        self.cash += pos["qty"] * fill - pos["qty"] * self.commission
+        short = pos["qty"] < 0
+        fill = ref_price * (1 + self.slippage) if short else ref_price * (1 - self.slippage)
+        self.cash += pos["qty"] * fill - abs(pos["qty"]) * self.commission
         self.marks[symbol] = ref_price
         self._save()
         return OrderResult(
-            True, uuid.uuid4().hex[:12], symbol, "sell", pos["qty"], fill, "filled", reason
+            True,
+            uuid.uuid4().hex[:12],
+            symbol,
+            "buy_to_cover" if short else "sell",
+            abs(pos["qty"]),
+            fill,
+            "filled",
+            reason,
         )

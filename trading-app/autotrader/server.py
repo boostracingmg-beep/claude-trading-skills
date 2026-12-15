@@ -421,7 +421,10 @@ class App:
                 "<th>Stop</th><th>Alvo</th><th>Motivo</th></tr></thead><tbody>"
             )
             for r in self.scan_rows:
-                sig = "<span class='pill ok'>COMPRA</span>" if r["is_signal"] else "—"
+                if r.get("short_signal"):
+                    sig = "<span class='pill bad'>VENDA</span>"
+                else:
+                    sig = "<span class='pill ok'>COMPRA</span>" if r["is_signal"] else "—"
                 why = html.escape("; ".join(r.get("reasons", [])[:2]))
                 out += (
                     f"<tr><td><a class='link' href='/chart?symbol={html.escape(r['symbol'])}'>"
@@ -434,7 +437,7 @@ class App:
                     f"<td>{_px(r['close'])}</td><td>{_px(r.get('stop'))}</td>"
                     f"<td>{_px(r.get('target'))}</td><td class='wrap'>{why}</td></tr>"
                 )
-            out += "</tbody></table></div><p class='sub'>Analisar não envia ordens. Score = 60% fundamentalista + 40% gráfico; compra só com fundamentos ≥ 50, todos os filtros gráficos e ≥ 5 confluências (de 9; fundamentos valem 2+1). Mais confluências = lote maior.</p></section>"
+            out += "</tbody></table></div><p class='sub'>Analisar não envia ordens. Score = 60% fundamentalista + 40% gráfico; compra só com fundamentos ≥ 50, todos os filtros gráficos e ≥ 5 confluências (de 9; fundamentos valem 2+1). Mais confluências = lote maior. VENDA só com fundamentos ≤ 35 e notícias negativas (o gráfico não decide a venda).</p></section>"
         return out
 
     def page(self) -> str:

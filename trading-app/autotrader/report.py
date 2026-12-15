@@ -265,7 +265,7 @@ def _positions_section(status: dict) -> str:
             "<div class='l'>P/L aberto (atualiza a cada 15 s)</div>"
             "<div id='livetotalpct' class='sub'></div></div>"
         )
-    head = ["Ativo", "Tipo", "Confl.", "Qtd", "Entrada", "Preço agora", "P/L $", "P/L %"]
+    head = ["Ativo", "Tipo", "Lado", "Confl.", "Qtd", "Entrada", "Preço agora", "P/L $", "P/L %"]
     head += ["Pontos/pips", "R", "Stop", "Alvo", "Desde"]
     out += "<div class='scroll'><table id='livepos'><thead><tr>"
     out += "".join(f"<th>{h}</th>" for h in head) + "</tr></thead><tbody>"
@@ -282,6 +282,9 @@ def _positions_section(status: dict) -> str:
             if live
             else f"<td>{sym}</td>",
             f"<td>{_esc(p.get('kind'))}</td>",
+            "<td><span class='pill bad'>VENDIDO</span></td>"
+            if p.get("side") == "short"
+            else "<td><span class='pill ok'>COMPRADO</span></td>",
             f"<td>{_esc(conf)}</td>",
             f"<td>{_esc(p.get('qty'))}</td>",
             f"<td>{px(p.get('entry_price'))}</td>",
@@ -419,7 +422,9 @@ def collect_status(journal, guard, broker, mode_label: str) -> dict:
                 "date": p["date"],
                 "score": p["score"],
                 "conf": f"{p.get('confluences', '—')}/{p.get('max_confluences', 9)}",
-                "signal": "COMPRA" if p["is_signal"] else "—",
+                "signal": ("VENDA" if p.get("side") == "short" else "COMPRA")
+                if p["is_signal"]
+                else "—",
                 "entry": p.get("entry"),
                 "stop": p.get("stop"),
                 "target": p.get("target"),

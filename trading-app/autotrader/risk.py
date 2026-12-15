@@ -23,16 +23,20 @@ def size_position(
     buying_power: float | None = None,
     step: float = 1.0,
     risk_multiplier: float = 1.0,
+    side: str = "long",
 ) -> float:
     """Quantity (multiple of ``step``) so a stop-out loses ~risk_per_trade_pct of equity.
 
     ``step`` is 1 for shares and forex units, 0.000001 for crypto.
     """
-    if equity <= 0 or entry <= 0 or stop <= 0 or stop >= entry:
+    if equity <= 0 or entry <= 0 or stop <= 0:
+        return 0
+    distance = stop - entry if side == "short" else entry - stop
+    if distance <= 0:
         return 0
     risk_pct = min(cfg.risk_per_trade_pct * max(risk_multiplier, 0.0), cfg.max_risk_per_trade_pct)
     risk_dollars = equity * risk_pct / 100
-    qty = risk_dollars / (entry - stop)
+    qty = risk_dollars / distance
     caps = [
         equity * cfg.max_position_pct / 100,
         cfg.max_order_notional,

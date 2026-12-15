@@ -38,6 +38,10 @@ class Journal:
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(trades)")}
+        if "side" not in cols:  # journals created before short trades existed
+            self.db.execute("ALTER TABLE trades ADD COLUMN side TEXT DEFAULT 'long'")
+            self.db.commit()
 
     def close(self) -> None:
         self.db.close()
@@ -97,11 +101,11 @@ class Journal:
     def close_trade(
         self, pos: ManagedPosition, exit_date: str, exit_price: float, reason: str
     ) -> None:
-        pnl = (exit_price - pos.entry_price) * pos.qty
-        r_mult = (exit_price - pos.entry_price) / pos.initial_risk
+        pnl = pos.pnl(exit_price)
+        r_mult = pos.r_multiple(exit_price)
         self.db.execute(
             "INSERT INTO trades(symbol, qty, entry_date, entry_price, exit_date, exit_price, pnl, "
-            "r_multiple, reason) VALUES (?,?,?,?,?,?,?,?,?)",
+            "r_multiple, reason, side) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (
                 pos.symbol,
                 pos.qty,
@@ -112,6 +116,7 @@ class Journal:
                 pnl,
                 r_mult,
                 reason,
+                pos.side,
             ),
         )
         self.db.execute("DELETE FROM positions WHERE symbol = ?", (pos.symbol,))

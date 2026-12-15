@@ -206,10 +206,12 @@ class MT5Broker(Broker):
     def get_positions(self) -> list[BrokerPosition]:
         out: dict[str, BrokerPosition] = {}
         for p in self.mt5.positions_get() or []:
-            if p.magic != self.magic or p.type != self.mt5.POSITION_TYPE_BUY:
+            if p.magic != self.magic:
                 continue
             spec = self._spec(p.symbol)
             units = p.volume * spec.trade_contract_size
+            if p.type != self.mt5.POSITION_TYPE_BUY:
+                units = -units  # sell (short) position
             sym = self._unsym(p.symbol)
             if sym in out:
                 prev = out[sym]
@@ -223,18 +225,30 @@ class MT5Broker(Broker):
         return list(out.values())
 
     def buy(self, symbol, qty, ref_price, stop_loss=None, take_profit=None, client_order_id=""):
+        return self._open(symbol, qty, stop_loss, take_profit, short=False)
+
+    def supports_short(self, symbol: str) -> bool:
+        return True  # forex: selling a pair is as natural as buying it
+
+    def sell_short(
+        self, symbol, qty, ref_price, stop_loss=None, take_profit=None, client_order_id=""
+    ):
+        return self._open(symbol, qty, stop_loss, take_profit, short=True)
+
+    def _open(self, symbol, qty, stop_loss, take_profit, short: bool):
+        side = "sell_short" if short else "buy"
         sym = self._sym(symbol)
         try:
             spec = self._spec(sym)
         except MT5Error as exc:
-            return OrderResult(False, "", symbol, "buy", qty, None, "rejected", str(exc))
+            return OrderResult(False, "", symbol, side, qty, None, "rejected", str(exc))
         lots = floor_to_step(qty / spec.trade_contract_size, spec.volume_step)
         if lots < spec.volume_min:
             return OrderResult(
                 False,
                 "",
                 symbol,
-                "buy",
+                side,
                 qty,
                 None,
                 "rejected",
@@ -247,47 +261,49 @@ class MT5Broker(Broker):
                 False,
                 "",
                 symbol,
-                "buy",
+                side,
                 qty,
                 None,
                 "rejected",
                 "symbol allows neither FOK nor IOC for market orders",
             )
         tick = self.mt5.symbol_info_tick(sym)
-        if tick is None or not tick.ask:
-            return OrderResult(False, "", symbol, "buy", qty, None, "rejected", "no current quote")
-        price = float(tick.ask)
+        if tick is None or not (tick.bid if short else tick.ask):
+            return OrderResult(False, "", symbol, side, qty, None, "rejected", "no current quote")
+        price = float(tick.bid if short else tick.ask)
+        # Shorts mirror longs: stop above the price, target below.
+        d = -1 if short else 1
         tol = spec.point * 1e-3
         min_dist = spec.trade_stops_level * spec.point
         sl = round(stop_loss, spec.digits) if stop_loss else 0.0
         tp = round(take_profit, spec.digits) if take_profit else 0.0
-        if sl and (sl >= price or price - sl + tol < min_dist):
+        if sl and (d * (price - sl) <= 0 or d * (price - sl) + tol < min_dist):
             return OrderResult(
                 False,
                 "",
                 symbol,
-                "buy",
+                side,
                 qty,
                 None,
                 "rejected",
-                f"stop {sl} invalid for ask {price}",
+                f"stop {sl} invalid for price {price}",
             )
-        if tp and (tp <= price or tp - price + tol < min_dist):
+        if tp and (d * (tp - price) <= 0 or d * (tp - price) + tol < min_dist):
             return OrderResult(
                 False,
                 "",
                 symbol,
-                "buy",
+                side,
                 qty,
                 None,
                 "rejected",
-                f"target {tp} invalid for ask {price}",
+                f"target {tp} invalid for price {price}",
             )
         request = {
             "action": self.mt5.TRADE_ACTION_DEAL,
             "symbol": sym,
             "volume": lots,
-            "type": self.mt5.ORDER_TYPE_BUY,
+            "type": self.mt5.ORDER_TYPE_SELL if short else self.mt5.ORDER_TYPE_BUY,
             "price": price,
             "sl": sl,
             "tp": tp,
@@ -297,18 +313,14 @@ class MT5Broker(Broker):
             "type_time": self.mt5.ORDER_TIME_GTC,
             "type_filling": filling,
         }
-        res = self._send(request, symbol, "buy", qty)
+        res = self._send(request, symbol, side, qty)
         if res.ok:
             res.qty = res.qty * spec.trade_contract_size  # back to units
         return res
 
     def close_position(self, symbol, ref_price, reason=""):
         sym = self._sym(symbol)
-        mine = [
-            p
-            for p in (self.mt5.positions_get(symbol=sym) or [])
-            if p.magic == self.magic and p.type == self.mt5.POSITION_TYPE_BUY
-        ]
+        mine = [p for p in (self.mt5.positions_get(symbol=sym) or []) if p.magic == self.magic]
         if not mine:
             return OrderResult(False, "", symbol, "sell", 0, None, "rejected", "no position")
         spec = self._spec(sym)
@@ -317,13 +329,16 @@ class MT5Broker(Broker):
         total_units = 0.0
         for p in mine:
             tick = self.mt5.symbol_info_tick(sym)
+            is_long = p.type == self.mt5.POSITION_TYPE_BUY
+            px = (tick.bid if is_long else tick.ask) if tick else ref_price
             request = {
                 "action": self.mt5.TRADE_ACTION_DEAL,
                 "symbol": sym,
                 "volume": p.volume,
-                "type": self.mt5.ORDER_TYPE_SELL,
+                # close a buy with a sell, a sell (short) with a buy
+                "type": self.mt5.ORDER_TYPE_SELL if is_long else self.mt5.ORDER_TYPE_BUY,
                 "position": p.ticket,
-                "price": float(tick.bid) if tick else ref_price,
+                "price": float(px),
                 "deviation": 20,
                 "magic": self.magic,
                 "comment": f"autotrader {reason}"[:31],

@@ -71,3 +71,18 @@ broker:
   paper_starting_cash: 100000
   slippage_bps: 5
   commission_per_share: 0
+
+# Short (sell) trades: decided ONLY by fundamentals + news (Yahoo headlines).
+# The chart only sets the stop distance (ATR). No crypto shorts.
+shorts:
+  enabled: true
+  markets: [stock, forex]
+  max_fundamental: 35     # fundamentals at or below -> negative (2 points)
+  strong_fundamental: 20  # very negative (+1)
+  max_news: 40            # news score at or below -> negative (1 point)
+  strong_news: 25         # very negative news (+1)
+  min_headlines: 3
+  min_confluences: 3      # of 5: needs negative fundamentals AND negative news
+  stop_atr_mult: 2.0      # stop above entry
+  reward_risk: 2.0        # target below entry
+  risk_multipliers: {3: 0.5, 4: 0.75, 5: 1.0}

@@ -67,11 +67,26 @@ class OandaBroker(Broker):
     def get_positions(self) -> list[BrokerPosition]:
         out = []
         for p in self._req("GET", "/openPositions").get("positions", []):
+            sym = from_oanda_instrument(p["instrument"])
             units = float(p["long"]["units"])
             if units > 0:
                 avg = float(p["long"]["averagePrice"])
-                out.append(BrokerPosition(from_oanda_instrument(p["instrument"]), units, avg, avg))
+                out.append(BrokerPosition(sym, units, avg, avg))
+            short = float(p.get("short", {}).get("units") or 0)  # negative in OANDA
+            if short < 0:
+                avg = float(p["short"]["averagePrice"])
+                out.append(BrokerPosition(sym, short, avg, avg))
         return out
+
+    def supports_short(self, symbol: str) -> bool:
+        return True  # forex: selling a pair is as natural as buying it
+
+    def sell_short(
+        self, symbol, qty, ref_price, stop_loss=None, take_profit=None, client_order_id=""
+    ):
+        r = self.buy(symbol, -abs(qty), ref_price, stop_loss, take_profit, client_order_id)
+        r.side, r.qty = "sell_short", abs(qty)
+        return r
 
     def buy(self, symbol, qty, ref_price, stop_loss=None, take_profit=None, client_order_id=""):
         order = {
@@ -100,13 +115,27 @@ class OandaBroker(Broker):
         )
 
     def close_position(self, symbol, ref_price, reason=""):
+        held = {p.symbol: p.qty for p in self.get_positions()}
+        short = held.get(symbol, 0) < 0
+        side = "short" if short else "long"
         try:
             r = self._req(
-                "PUT", f"/positions/{oanda_instrument(symbol)}/close", json={"longUnits": "ALL"}
+                "PUT",
+                f"/positions/{oanda_instrument(symbol)}/close",
+                json={f"{side}Units": "ALL"},
             )
         except OandaError as exc:
             return OrderResult(ok=False, symbol=symbol, side="sell", message=str(exc))
-        fill = r.get("longOrderFillTransaction") or {}
+        fill = r.get(f"{side}OrderFillTransaction") or {}
         price = float(fill["price"]) if fill.get("price") else None
         units = abs(float(fill.get("units") or 0))
-        return OrderResult(True, fill.get("id", ""), symbol, "sell", units, price, "filled", reason)
+        return OrderResult(
+            True,
+            fill.get("id", ""),
+            symbol,
+            "buy_to_cover" if short else "sell",
+            units,
+            price,
+            "filled",
+            reason,
+        )

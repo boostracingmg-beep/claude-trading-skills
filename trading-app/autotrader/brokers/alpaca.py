@@ -11,7 +11,7 @@ import os
 import sys
 import time
 
-from autotrader.assets import CRYPTO, alpaca_symbol, asset_class, from_alpaca_symbol
+from autotrader.assets import CRYPTO, STOCK, alpaca_symbol, asset_class, from_alpaca_symbol
 from autotrader.brokers.base import Account, Broker, BrokerPosition, OrderResult
 
 PAPER_URL = "https://paper-api.alpaca.markets"
@@ -65,13 +65,12 @@ class AlpacaBroker(Broker):
         return [
             BrokerPosition(
                 from_alpaca_symbol(p["symbol"], p.get("asset_class", "")),
-                float(p["qty"]),
+                abs(float(p["qty"])) * (-1 if p.get("side") == "short" else 1),
                 float(p["avg_entry_price"]),
                 float(p["current_price"]),
             )
             for p in self._req("GET", "/v2/positions")
-            if p.get("side", "long") == "long"
-        ]
+        ]  # short positions come with a negative qty
 
     def buy(self, symbol, qty, ref_price, stop_loss=None, take_profit=None, client_order_id=""):
         crypto = asset_class(symbol) == CRYPTO
@@ -97,6 +96,56 @@ class AlpacaBroker(Broker):
         except AlpacaError as exc:
             return OrderResult(ok=False, symbol=symbol, side="buy", qty=qty, message=str(exc))
         return OrderResult(True, o["id"], symbol, "buy", qty, None, o.get("status", ""))
+
+    def supports_short(self, symbol: str) -> bool:
+        return asset_class(symbol) == STOCK  # Alpaca does not short crypto
+
+    def sell_short(
+        self, symbol, qty, ref_price, stop_loss=None, take_profit=None, client_order_id=""
+    ):
+        if not self.supports_short(symbol):
+            return OrderResult(
+                ok=False,
+                symbol=symbol,
+                side="sell_short",
+                qty=qty,
+                message="Alpaca: no crypto shorts",
+            )
+        try:
+            asset = self._req("GET", f"/v2/assets/{alpaca_symbol(symbol)}")
+        except AlpacaError as exc:
+            return OrderResult(
+                ok=False, symbol=symbol, side="sell_short", qty=qty, message=str(exc)
+            )
+        if not (asset.get("shortable") and asset.get("easy_to_borrow")):
+            return OrderResult(
+                ok=False,
+                symbol=symbol,
+                side="sell_short",
+                qty=qty,
+                message="not shortable/easy to borrow",
+            )
+        body = {
+            "symbol": alpaca_symbol(symbol),
+            "qty": str(int(qty)),  # no fractional shorts
+            "side": "sell",
+            "type": "market",
+            "time_in_force": "day",
+        }
+        if client_order_id:
+            body["client_order_id"] = client_order_id
+        if stop_loss and take_profit:
+            body["order_class"] = "bracket"
+            body["time_in_force"] = "gtc"
+            body["stop_loss"] = {"stop_price": f"{stop_loss:.2f}"}  # above entry
+            body["take_profit"] = {"limit_price": f"{take_profit:.2f}"}  # below entry
+        try:
+            o = self._req("POST", "/v2/orders", json=body)
+        except AlpacaError as exc:
+            return OrderResult(
+                ok=False, symbol=symbol, side="sell_short", qty=qty, message=str(exc)
+            )
+        return OrderResult(True, o["id"], symbol, "sell_short", qty, None, o.get("status", ""))
 
     def close_position(self, symbol, ref_price, reason=""):
         try:

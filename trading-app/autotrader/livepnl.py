@@ -12,9 +12,12 @@ def position_pnl(pos: dict, price: float | None) -> dict:
     kind = asset_class(sym)
     entry = float(pos["entry_price"])
     qty = float(pos["qty"])
+    short = pos.get("side") == "short"
+    sign = -1 if short else 1
     row = {
         "symbol": sym,
         "kind": LABELS_PT[kind],
+        "side": "Vendido" if short else "Comprado",
         "qty": qty,
         "entry": entry,
         "stop": pos.get("stop"),
@@ -29,11 +32,11 @@ def position_pnl(pos: dict, price: float | None) -> dict:
     }
     if price is None or entry <= 0:
         return row
-    diff = price - entry
+    diff = sign * (price - entry)  # profit direction: up for longs, down for shorts
     row["pnl"] = round(diff * qty, 2)
     row["pnl_pct"] = round(100 * diff / entry, 2)
     row["points"] = round(diff / PIP, 1) if kind == FOREX else round(diff, 4)
-    risk = entry - float(pos.get("initial_stop") or pos.get("stop") or 0)
+    risk = sign * (entry - float(pos.get("initial_stop") or pos.get("stop") or 0))
     row["r"] = round(diff / risk, 2) if risk > 0 else None
     return row
 

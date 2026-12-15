@@ -329,6 +329,8 @@ class Backtester:
             "Fundamentals in the backtest = macro only (FRED, with publication lag; today's "
             "revised values). Company fundamentals are not point-in-time and are left out.",
             "Daily bars: intrabar order unknown; stop assumed to fill before target.",
+            "Short (sell) trades are NOT in this backtest: they need news, and there is no "
+            "free historical news archive. Only the long side is tested here.",
             "Past results do not guarantee future profits.",
         ]
         if fund_missing:

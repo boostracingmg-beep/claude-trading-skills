@@ -50,5 +50,15 @@ class RoutingBroker(Broker):
             symbol, qty, ref_price, stop_loss, take_profit, client_order_id
         )
 
+    def supports_short(self, symbol: str) -> bool:
+        return self.for_symbol(symbol).supports_short(symbol)
+
+    def sell_short(
+        self, symbol, qty, ref_price, stop_loss=None, take_profit=None, client_order_id=""
+    ):
+        return self.for_symbol(symbol).sell_short(
+            symbol, qty, ref_price, stop_loss, take_profit, client_order_id
+        )
+
     def close_position(self, symbol, ref_price, reason="") -> OrderResult:
         return self.for_symbol(symbol).close_position(symbol, ref_price, reason)

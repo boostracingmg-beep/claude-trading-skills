@@ -25,6 +25,7 @@ from autotrader.journal import Journal
 from autotrader.markets import is_open, last_closed_bar
 from autotrader.positions import ManagedPosition, evaluate_bar, ratchet_stop
 from autotrader.risk import RiskGuard, confluence_multiplier, size_position
+from autotrader.shorts import evaluate_short, short_multiplier
 from autotrader.strategy import Analysis, ConfluenceStrategy, FeatureCache
 
 
@@ -48,6 +49,7 @@ class TradingEngine:
         journal: Journal,
         guard: RiskGuard,
         fundamentals_fn=None,
+        news=None,
     ):
         self.cfg = cfg
         self.broker = broker
@@ -56,6 +58,7 @@ class TradingEngine:
         self.guard = guard
         self.strategy = ConfluenceStrategy(cfg.strategy)
         self.fundamentals_fn = fundamentals_fn or make_fundamentals_fn(None)
+        self.news = news  # news source with .score(symbol, min_headlines); None -> no shorts
 
     @property
     def _processed_path(self) -> Path:
@@ -157,9 +160,10 @@ class TradingEngine:
             pos = managed[sym]
             if sym not in held:
                 continue  # closed at the broker; the next cycle reconciles it
-            if px <= pos.stop:
+            d = pos.sign  # mirror the checks for shorts
+            if d * (px - pos.stop) <= 0:
                 reason = "stop_live"
-            elif px >= pos.target:
+            elif d * (px - pos.target) >= 0:
                 reason = "target_live"
             else:
                 continue
@@ -213,6 +217,7 @@ class TradingEngine:
 
     def _scan_and_enter(self, report: CycleReport, histories: dict[str, pd.DataFrame]) -> None:
         candidates: list[Analysis] = []
+        short_pre: list = []
         held_now = {p.symbol for p in self.broker.get_positions()}
         processed = self._load_processed()
         today = date.fromisoformat(report.as_of)
@@ -243,7 +248,10 @@ class TradingEngine:
             self.journal.signal(a.to_dict())
             if a.is_signal and sym not in held_now:
                 candidates.append(a)
+            elif self._short_eligible(sym, fscore, held_now):
+                short_pre.append((sym, df, fscore))
         self._save_processed(processed)
+        shorts = self._short_setups(report, short_pre)
         # More confluences first (fundamentals count double), then the score.
         candidates.sort(key=lambda a: (a.confluences, a.score), reverse=True)
 
@@ -308,6 +316,120 @@ class TradingEngine:
                     "target": round(a.target, 2),
                     "score": round(a.score, 1),
                     "confluences": a.confluences,
+                    "risk_multiplier": mult,
+                }
+            )
+        self._enter_shorts(report, shorts)
+
+    # ------------------------------------------------------------- shorts
+    def _short_eligible(self, sym: str, fscore, held: set) -> bool:
+        sc = self.cfg.shorts
+        return bool(
+            sc.enabled
+            and self.news is not None
+            and sym not in held
+            and asset_class(sym) in sc.markets
+            and fscore is not None
+            and fscore <= sc.max_fundamental
+            and getattr(self.broker, "supports_short", lambda s: False)(sym)
+        )
+
+    def _short_setups(self, report: CycleReport, pre: list) -> list:
+        """News only for symbols whose fundamentals are already negative (keeps it light)."""
+        if not pre:
+            return []
+        sc = self.cfg.shorts
+        news, errors = parallel_map(
+            lambda s: self.news.score(s, sc.min_headlines), [p[0] for p in pre]
+        )
+        for sym, exc in errors.items():
+            self.journal.event(f"news error {sym}: {exc}", "warning")
+        out = []
+        for sym, df, fscore in pre:
+            n = news.get(sym)
+            setup = evaluate_short(
+                sym,
+                df,
+                fscore,
+                None if n is None else n.score,
+                0 if n is None else n.scored,
+                sc,
+                self.cfg.strategy.atr_period,
+            )
+            d = setup.to_dict()
+            report.analyses.append(d)
+            self.journal.signal(d)
+            if setup.is_signal:
+                out.append(setup)
+        out.sort(key=lambda s: (s.confluences, -(s.fundamental_score or 0)), reverse=True)
+        return out
+
+    def _enter_shorts(self, report: CycleReport, shorts: list) -> None:
+        for s in shorts:
+            if self.guard.state.breaker_tripped or self.guard.kill_switch_engaged():
+                return
+            account = self.broker.get_account()
+            held = {p.symbol for p in self.broker.get_positions()}
+            if s.symbol in held:
+                continue
+            mult = short_multiplier(self.cfg.shorts, s.confluences)
+            bp = (
+                self.broker.buying_power_for(s.symbol)
+                if hasattr(self.broker, "buying_power_for")
+                else account.buying_power
+            )
+            qty = size_position(
+                account.equity,
+                s.entry,
+                s.stop,
+                self.cfg.risk,
+                bp,
+                step=QTY_STEP[asset_class(s.symbol)],
+                risk_multiplier=mult,
+                side="short",
+            )
+            ok, why = self.guard.can_open(s.symbol, qty, s.entry, account.equity, held)
+            if not ok or mult <= 0:
+                why = why if not ok else "too few confluences"
+                report.skipped.append({"symbol": s.symbol, "reason": why})
+                self.journal.event(f"skip short {s.symbol}: {why}")
+                continue
+            res = self.broker.sell_short(
+                s.symbol,
+                qty,
+                s.entry,
+                stop_loss=s.stop,
+                take_profit=s.target,
+                client_order_id=f"at-s-{s.symbol}-{report.as_of}",
+            )
+            self.guard.record_order()
+            self.journal.order(res, s.entry)
+            if not res.ok:
+                report.skipped.append({"symbol": s.symbol, "reason": res.message})
+                continue
+            fill = res.fill_price or s.entry
+            pos = ManagedPosition(
+                symbol=s.symbol,
+                qty=qty,
+                entry_price=fill,
+                entry_date=str(s.date.date()),
+                stop=s.stop,
+                target=s.target,
+                initial_stop=s.stop,
+                highest_close=s.close,
+                confluences=s.confluences,
+                side="short",
+            )
+            self.journal.save_position(pos)
+            report.entries.append(
+                {
+                    "symbol": s.symbol,
+                    "side": "short",
+                    "qty": qty,
+                    "entry": round(fill, 4),
+                    "stop": round(s.stop, 4),
+                    "target": round(s.target, 4),
+                    "confluences": s.confluences,
                     "risk_multiplier": mult,
                 }
             )

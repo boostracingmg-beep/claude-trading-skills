@@ -83,6 +83,26 @@ class BrokerConfig:
 
 
 @dataclass
+class ShortConfig:
+    """Short (sell) trades: decided ONLY by fundamentals + news, never by the chart.
+
+    The chart is used only for risk management (ATR stop distance).
+    """
+
+    enabled: bool = True
+    markets: list = field(default_factory=lambda: ["stock", "forex"])  # no crypto shorts
+    max_fundamental: float = 35.0  # fundamental score at or below -> negative (2 points)
+    strong_fundamental: float = 20.0  # at or below -> very negative (+1)
+    max_news: float = 40.0  # news score at or below -> negative news (1 point)
+    strong_news: float = 25.0  # at or below -> very negative news (+1)
+    min_headlines: int = 3  # fewer scored headlines -> no news verdict -> no short
+    min_confluences: int = 3  # of 5: needs negative fundamentals AND negative news
+    stop_atr_mult: float = 2.0  # stop above entry
+    reward_risk: float = 2.0  # target below entry
+    risk_multipliers: dict = field(default_factory=lambda: {3: 0.5, 4: 0.75, 5: 1.0})
+
+
+@dataclass
 class AppConfig:
     universe: list[str] = field(
         default_factory=lambda: [
@@ -111,6 +131,7 @@ class AppConfig:
     risk: RiskConfig = field(default_factory=RiskConfig)
     exits: ExitConfig = field(default_factory=ExitConfig)
     broker: BrokerConfig = field(default_factory=BrokerConfig)
+    shorts: ShortConfig = field(default_factory=ShortConfig)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -162,6 +183,19 @@ class AppConfig:
                 assert 0 <= hh < 24 and 0 <= mm < 60
             except (ValueError, AssertionError) as exc:
                 raise ConfigError("auto_run_time must be HH:MM, e.g. '19:00'") from exc
+        sh = self.shorts
+        if not set(sh.markets) <= {"stock", "forex"}:
+            raise ConfigError("shorts.markets may list only 'stock' and 'forex' (no crypto shorts)")
+        try:
+            sh.risk_multipliers = {int(k): float(v) for k, v in sh.risk_multipliers.items()}
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ConfigError("shorts.risk_multipliers must map count -> multiplier") from exc
+        if any(not 0 < v <= 2 for v in sh.risk_multipliers.values()):
+            raise ConfigError("shorts.risk_multipliers values must be in (0, 2]")
+        if not 3 <= sh.min_confluences <= 5:
+            raise ConfigError("shorts.min_confluences must be 3..5 (fundamentals AND news)")
+        if sh.stop_atr_mult <= 0 or sh.reward_risk <= 0:
+            raise ConfigError("shorts.stop_atr_mult and shorts.reward_risk must be > 0")
         if not 1 <= self.monitor_interval_min <= 60:
             raise ConfigError("monitor_interval_min must be between 1 and 60")
         if not self.universe:
@@ -200,6 +234,7 @@ def load_config(path: str | Path | None) -> AppConfig:
             "risk": RiskConfig,
             "exits": ExitConfig,
             "broker": BrokerConfig,
+            "shorts": ShortConfig,
         }
         kwargs = {}
         for key, value in raw.items():
