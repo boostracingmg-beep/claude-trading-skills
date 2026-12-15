@@ -219,6 +219,24 @@ em `state/momentum/`), para as duas nunca brigarem pela mesma posição.
   ~20%. Segurar todos os ativos rendeu mais (Sharpe ~0,97) com queda bem maior (~44%).
   Resultado passado não garante resultado futuro.
 
+### Terceiro modo: cripto rompimento de 24 dias, comprado e vendido (papel, separada)
+
+Conta de papel própria (10.000 simulados, em `state/crypto_breakout/`) para BTC, ETH e SOL.
+Aqui, e só aqui, a venda é decidida pelo gráfico (escolha sua de 15/12/2026).
+
+- Compra quando o fechamento diário passa a máxima dos 24 dias anteriores, com o preço
+  de ontem acima da média de 50 dias. Vende a descoberto quando perde a mínima de 24
+  dias com o preço abaixo da média.
+- Stop de 3 ATR, alvo de 6× o risco, saída em até 20 dias. Sinal contrário fecha e vira.
+- Risco de 1% por operação, no máximo ~1/3 da conta por moeda, sem alavancagem.
+- Stop e alvo são conferidos com o preço ao vivo a cada verificação; entradas só no
+  candle diário fechado (UTC).
+- Daytrade em candles de 1 hora foi testado (368 regras) e perdeu com custos reais.
+  No diário, fora da amostra (2022–2026): BTC +16,5%, ETH +8%, SOL +16%, queda máxima
+  de até 6%, enquanto segurar perdeu até 95%. Resultado passado não garante futuro.
+- Vender cripto a descoberto de verdade exige corretora de derivativos (a Alpaca não
+  permite), por isso este modo roda só no papel local.
+
 ## Abrir com um clique
 
 **Windows**

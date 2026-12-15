@@ -91,6 +91,11 @@ class App:
             self.momentum = MomentumEngine(
                 cfg, base, self.engine.provider, self.engine.fundamentals_fn
             )
+        self.crypto = None
+        if cfg.crypto_breakout.enabled:
+            from autotrader.cryptobreak import CryptoBreakoutEngine
+
+            self.crypto = CryptoBreakoutEngine(cfg, base, self.engine.provider)
         self._last_tick = float("-inf")
         comps = (
             sorted(self.reports_dir.glob("autotrader_comparacao_*.html"))
@@ -138,8 +143,7 @@ class App:
                 with self.lock:
                     rep = self.engine.run_once()
                     write_dashboard(self.cfg, self.base, self.engine)
-                    if self.momentum is not None:
-                        self.momentum.run_once()
+                    self._run_side_modes()
                 self.last_run = {
                     "entries": rep.entries,
                     "exits": rep.exits,
@@ -184,6 +188,71 @@ class App:
             f"{m.get('benchmark_cagr_pct')}%), drawdown {m.get('max_drawdown_pct')}%, "
             f"{m.get('trades')} operações."
         )
+
+    def _run_side_modes(self) -> None:
+        """Momentum and crypto breakout run on their own paper accounts."""
+        for name, eng in (("momentum", self.momentum), ("crypto breakout", self.crypto)):
+            if eng is None:
+                continue
+            try:
+                eng.run_once()
+            except Exception as exc:  # the main strategy must keep running
+                traceback.print_exc()
+                self.engine.journal.event(f"{name} error: {exc}", "warning")
+
+    def crypto_card(self) -> str:
+        if self.crypto is None:
+            return ""
+        if self.lock.acquire(timeout=0.3):
+            try:
+                st = self.crypto.status()
+                self._last_crypto = st
+            finally:
+                self.lock.release()
+        else:
+            st = getattr(self, "_last_crypto", None)
+            if st is None:
+                return ""
+        cc = self.cfg.crypto_breakout
+        cls = "up" if st["return_pct"] > 0 else ("down" if st["return_pct"] < 0 else "")
+        out = "<section class='card'><h2>Cripto rompimento 24 dias (papel, compra e venda)</h2>"
+        out += (
+            f"<p>Patrimônio <b>{st['equity']:,.2f}</b> de {st['capital']:,.0f} · "
+            f"<span class='{cls}'>{st['return_pct']:+.2f}%</span> · "
+            f"{st['closed_trades']} operação(ões) fechada(s)</p>"
+        )
+        if st["breaker"]:
+            out += f"<p class='warn'>Circuit breaker: {html.escape(st['breaker'])} (só fecha)</p>"
+        if st["positions"]:
+            out += "<div class='scroll'><table><thead><tr><th>Ativo</th><th>Lado</th>"
+            out += "<th>Entrada</th><th>Preço</th><th>Stop</th><th>Alvo</th><th>Dias</th>"
+            out += "<th>P/L $</th><th>P/L %</th></tr></thead><tbody>"
+            for p in st["positions"]:
+                c = "up" if p["pnl"] > 0 else ("down" if p["pnl"] < 0 else "")
+                pill = (
+                    "<span class='pill bad'>VENDA</span>"
+                    if p["side"] == "short"
+                    else "<span class='pill ok'>COMPRA</span>"
+                )
+                out += (
+                    f"<tr><td>{html.escape(p['symbol'])}</td><td>{pill}</td>"
+                    f"<td>{_px(p['entry'])}</td><td>{_px(p['price'])}</td>"
+                    f"<td>{_px(p['stop'])}</td><td>{_px(p['target'])}</td><td>{p['days']}</td>"
+                    f"<td class='{c}'>{p['pnl']:+,.2f}</td>"
+                    f"<td class='{c}'>{(p['pnl_pct'] or 0):+.2f}%</td></tr>"
+                )
+            out += "</tbody></table></div>"
+        else:
+            out += "<p class='sub'>Sem posições agora.</p>"
+        out += (
+            f"<p class='sub'>{', '.join(html.escape(s) for s in cc.symbols)}. Compra quando o fechamento "
+            f"diário passa a máxima dos últimos {cc.lookback} dias com a tendência de "
+            f"{cc.trend_sma} dias em alta; vende quando perde a mínima com a tendência em baixa. "
+            f"Stop {cc.stop_atr:g} ATR, alvo {cc.target_r:g}× o risco, sai em até "
+            f"{cc.max_hold_days} dias. Risco {cc.risk_pct:g}% por operação, sem alavancagem. "
+            "Vendas pelo gráfico só neste modo (sua escolha).</p></section>"
+        )
+        return out
 
     def momentum_card(self) -> str:
         if self.momentum is None:
@@ -338,12 +407,7 @@ class App:
 
                 rep = self.engine.run_once()
                 write_dashboard(self.cfg, self.base, self.engine)
-            if self.momentum is not None:
-                try:
-                    self.momentum.run_once()
-                except Exception as exc:  # the main strategy must keep running
-                    traceback.print_exc()
-                    self.engine.journal.event(f"momentum error: {exc}", "warning")
+            self._run_side_modes()
             self.tick_info = {
                 "time": datetime.now().strftime("%H:%M"),
                 "exits": len(exits) + (len(rep.exits) if rep else 0),
@@ -563,7 +627,11 @@ class App:
             status = {"mode_label": mode_label(self.cfg), "account": {}, "halted": ""}
         status["interactive"] = True
         page = dashboard_html(
-            status, extra_top=self.actions_html() + self.momentum_card() + self.backtest_card()
+            status,
+            extra_top=self.actions_html()
+            + self.momentum_card()
+            + self.crypto_card()
+            + self.backtest_card(),
         )
         page = page.replace(
             "</form>", f"<input type='hidden' name='token' value='{self.token}'></form>"

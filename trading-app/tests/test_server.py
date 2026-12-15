@@ -38,7 +38,7 @@ def test_dashboard_buttons_token_and_jobs(tmp_path):
     try:
         page = urllib.request.urlopen(url, timeout=10).read().decode()
         assert "Analisar mercado agora" in page and "Backtest de 15 anos" in page
-        assert "Carteira Momentum" in page
+        assert "Carteira Momentum" in page and "Cripto rompimento 24 dias" in page
         assert _post(url + "/action/scan", {"token": "wrong"}) == 403
         assert _post(url + "/action/backtest", {"token": app.token}) == 200  # redirect followed
         for _ in range(100):

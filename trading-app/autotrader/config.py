@@ -8,6 +8,8 @@ from pathlib import Path
 
 import yaml
 
+from autotrader.assets import CRYPTO, asset_class
+
 LIVE_ACK_ENV = "AUTOTRADER_ALLOW_LIVE"
 LIVE_ACK_VALUE = "yes-i-accept-the-risk"
 
@@ -130,6 +132,28 @@ class MomentumModeConfig:
 
 
 @dataclass
+class CryptoBreakoutConfig:
+    """Third mode: daily 24-day breakout on crypto, LONG AND SHORT, on its own PAPER account.
+
+    The user allowed chart-decided sells for this crypto mode only (2026-12-15);
+    other shorts stay fundamentals + news. Rules and tests: cryptobreak.py.
+    """
+
+    enabled: bool = True
+    symbols: list = field(default_factory=lambda: ["BTC-USD", "ETH-USD", "SOL-USD"])
+    capital: float = 10_000.0  # separate simulated account
+    lookback: int = 24  # breakout of the prior 24 daily highs / lows
+    trend_sma: int = 50  # longs only above the 50-day average, shorts only below
+    atr_period: int = 24
+    stop_atr: float = 3.0
+    target_r: float = 6.0  # target = 6 x the stop distance
+    max_hold_days: int = 20
+    risk_pct: float = 1.0  # % of this account risked per trade
+    max_position_frac: float = 0.34  # no leverage: at most ~1/3 of the account per coin
+    shorts: bool = True
+
+
+@dataclass
 class AppConfig:
     universe: list[str] = field(
         default_factory=lambda: [
@@ -160,6 +184,7 @@ class AppConfig:
     broker: BrokerConfig = field(default_factory=BrokerConfig)
     shorts: ShortConfig = field(default_factory=ShortConfig)
     momentum: MomentumModeConfig = field(default_factory=MomentumModeConfig)
+    crypto_breakout: CryptoBreakoutConfig = field(default_factory=CryptoBreakoutConfig)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -218,6 +243,13 @@ class AppConfig:
             raise ConfigError("momentum.max_weight must be in (0, 0.5] and top_n in 1..20")
         if not 0 < mo.target_vol <= 0.5 or mo.capital <= 0:
             raise ConfigError("momentum.target_vol must be in (0, 0.5] and capital > 0")
+        cb = self.crypto_breakout
+        if not 0 < cb.risk_pct <= 2 or not 0 < cb.max_position_frac <= 1 or cb.capital <= 0:
+            raise ConfigError("crypto_breakout: risk_pct in (0, 2], max_position_frac in (0, 1]")
+        if cb.lookback < 5 or cb.stop_atr <= 0 or cb.target_r <= 0 or cb.max_hold_days < 1:
+            raise ConfigError("crypto_breakout: invalid lookback/stop_atr/target_r/max_hold_days")
+        if any(asset_class(s) != CRYPTO for s in cb.symbols):
+            raise ConfigError("crypto_breakout.symbols must be crypto tickers like BTC-USD")
         sh = self.shorts
         if not set(sh.markets) <= {"stock", "forex"}:
             raise ConfigError("shorts.markets may list only 'stock' and 'forex' (no crypto shorts)")
@@ -271,6 +303,7 @@ def load_config(path: str | Path | None) -> AppConfig:
             "broker": BrokerConfig,
             "shorts": ShortConfig,
             "momentum": MomentumModeConfig,
+            "crypto_breakout": CryptoBreakoutConfig,
         }
         kwargs = {}
         for key, value in raw.items():
