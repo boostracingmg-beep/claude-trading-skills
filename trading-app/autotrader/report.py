@@ -38,6 +38,10 @@ button.release{width:100%;padding:12px;border:1px solid var(--line);border-radiu
 nav{position:fixed;bottom:0;left:0;right:0;background:#0e1626;border-top:1px solid var(--line);display:flex}
 nav a{flex:1;text-align:center;padding:12px 4px;color:var(--muted);text-decoration:none;font-size:12px}
 nav a:hover{color:var(--accent)}svg{width:100%;height:auto;display:block}
+.actions{display:grid;gap:10px}@media(min-width:720px){.actions{grid-template-columns:repeat(3,1fr)}}
+button.action{width:100%;padding:14px;border:0;border-radius:12px;background:var(--accent);color:#04201c;
+font-size:15px;font-weight:600;cursor:pointer}button.action:disabled{opacity:.45;cursor:wait}
+a.link{color:var(--accent)}form{margin:0}
 td.wrap{white-space:normal;min-width:200px}ul.warns{margin:0;padding-left:18px;color:#fcd38d}
 """
 
@@ -207,13 +211,14 @@ def backtest_html(result, symbols: list[str], strategy_name: str) -> str:
     return _page("Backtest", sub, body, nav=False)
 
 
-def dashboard_html(status: dict) -> str:
+def dashboard_html(status: dict, extra_top: str = "") -> str:
     acct = status.get("account", {})
     halted = status.get("halted")
     body = ""
     if status.get("mode_label"):
         body += f"<div class='card'><span class='pill ok'>{_esc(status['mode_label'])}</span> "
         body += f"<span class='sub'>Atualizado {_esc(status.get('generated'))}</span></div>"
+    body += extra_top
     if halted:
         body += f"<div class='card banner'><b>Operações paradas:</b> {_esc(halted)}</div>"
     body += (
@@ -278,7 +283,7 @@ def dashboard_html(status: dict) -> str:
                 ("symbol", "Ativo"),
                 ("date", "Data"),
                 ("score", "Score"),
-                ("signal", "Sinal"),  # codespell:ignore
+                ("signal", "Sinal"),
                 ("entry", "Entrada"),
                 ("stop", "Stop"),
                 ("target", "Alvo"),

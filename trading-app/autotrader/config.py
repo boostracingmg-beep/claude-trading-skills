@@ -72,6 +72,8 @@ class AppConfig:
     data_dir: str = "state/data"
     state_dir: str = "state"
     journal_path: str = "state/journal.sqlite"
+    # Local time (HH:MM) for the automatic daily cycle while the app is open; "" disables.
+    auto_run_time: str = ""
     strategy: StrategyConfig = field(default_factory=StrategyConfig)
     risk: RiskConfig = field(default_factory=RiskConfig)
     exits: ExitConfig = field(default_factory=ExitConfig)
@@ -94,6 +96,12 @@ class AppConfig:
             raise ConfigError("broker.name must be 'paper' or 'alpaca'")
         if self.broker.mode not in ("paper", "live"):
             raise ConfigError("broker.mode must be 'paper' or 'live'")
+        if self.auto_run_time:
+            try:
+                hh, mm = (int(x) for x in self.auto_run_time.split(":"))
+                assert 0 <= hh < 24 and 0 <= mm < 60
+            except (ValueError, AssertionError) as exc:
+                raise ConfigError("auto_run_time must be HH:MM, e.g. '19:00'") from exc
         if not self.universe:
             raise ConfigError("universe must list at least one symbol")
 

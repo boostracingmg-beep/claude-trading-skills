@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import secrets
 import sys
 from datetime import date, timedelta
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs
 
 from autotrader.config import AppConfig, ConfigError, load_config
 
@@ -24,22 +21,32 @@ def _guard(cfg: AppConfig, base: Path):
     return RiskGuard(cfg.risk, base / cfg.state_dir / "risk_state.json", base_dir=base)
 
 
-def _mode_label(cfg: AppConfig) -> str:
+def mode_label(cfg: AppConfig) -> str:
     if cfg.broker.name == "paper":
         return "SIMULAÇÃO LOCAL (paper)"
     return "ALPACA AO VIVO (dinheiro real)" if cfg.broker.mode == "live" else "ALPACA PAPER"
 
 
-def cmd_backtest(cfg: AppConfig, args, base: Path) -> int:
+def run_backtest(
+    cfg: AppConfig,
+    base: Path,
+    source: str,
+    symbols=None,
+    years: int = 15,
+    end_date: str | None = None,
+    data_dir: str | None = None,
+    output_dir: str | None = None,
+):
+    """Run the portfolio backtest and write HTML+JSON reports. Returns (html_path, result)."""
     from autotrader.backtest import Backtester
     from autotrader.data import make_provider
     from autotrader.report import backtest_html
 
-    provider = make_provider(base / (args.data_dir or cfg.data_dir), args.source)
-    end = date.fromisoformat(args.end) if args.end else date.today()
+    provider = make_provider(base / (data_dir or cfg.data_dir), source)
+    end = date.fromisoformat(end_date) if end_date else date.today()
     # Extra year of history for the SMA200 warm-up.
-    start = end - timedelta(days=int(365.25 * (args.years + 1)))
-    symbols = [s.upper() for s in (args.symbols or cfg.universe)]
+    start = end - timedelta(days=int(365.25 * (years + 1)))
+    symbols = [s.upper() for s in (symbols or cfg.universe)]
     data = {}
     for s in symbols:
         try:
@@ -47,8 +54,7 @@ def cmd_backtest(cfg: AppConfig, args, base: Path) -> int:
         except Exception as exc:
             print(f"warning: skipping {s}: {exc}", file=sys.stderr)
     if not data:
-        print("error: no data loaded", file=sys.stderr)
-        return 1
+        raise RuntimeError("no data loaded (check the internet connection and symbols)")
     bench = None
     if cfg.benchmark:
         try:
@@ -57,12 +63,11 @@ def cmd_backtest(cfg: AppConfig, args, base: Path) -> int:
             print(f"warning: benchmark unavailable: {exc}", file=sys.stderr)
     bt = Backtester(cfg)
     result = bt.run(data, bench)
-    out = base / (args.output_dir or "reports")
+    out = base / (output_dir or "reports")
     out.mkdir(parents=True, exist_ok=True)
     stem = f"autotrader_backtest_{end.isoformat()}"
-    (out / f"{stem}.html").write_text(
-        backtest_html(result, list(data), bt.strategy.name), encoding="utf-8"
-    )
+    html_path = out / f"{stem}.html"
+    html_path.write_text(backtest_html(result, list(data), bt.strategy.name), encoding="utf-8")
     (out / f"{stem}.json").write_text(
         json.dumps(
             {
@@ -76,37 +81,60 @@ def cmd_backtest(cfg: AppConfig, args, base: Path) -> int:
         ),
         encoding="utf-8",
     )
+    return html_path, result
+
+
+def cmd_backtest(cfg: AppConfig, args, base: Path) -> int:
+    try:
+        path, result = run_backtest(
+            cfg,
+            base,
+            args.source,
+            args.symbols,
+            args.years,
+            args.end,
+            args.data_dir,
+            args.output_dir,
+        )
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     print(json.dumps(result.metrics, indent=2))
     for w in result.warnings:
         print(f"note: {w}")
-    print(f"report: {out / (stem + '.html')}")
+    print(f"report: {path}")
     return 0
 
 
-def cmd_scan(cfg: AppConfig, args, base: Path) -> int:
+def run_scan(cfg: AppConfig, base: Path, source: str, symbols=None, fundamentals: bool = True):
     from autotrader.data import make_provider
     from autotrader.fundamentals import fetch_fundamentals, score_fundamentals
     from autotrader.strategy import ConfluenceStrategy
 
-    provider = make_provider(base / cfg.data_dir, args.source)
+    provider = make_provider(base / cfg.data_dir, source)
     strategy = ConfluenceStrategy(cfg.strategy)
     rows = []
-    for s in [x.upper() for x in (args.symbols or cfg.universe)]:
+    for s in [x.upper() for x in (symbols or cfg.universe)]:
         try:
             df = provider.history(s, end=date.today())
         except Exception as exc:
             print(f"warning: {s}: {exc}", file=sys.stderr)
             continue
         fscore = None
-        if cfg.strategy.use_fundamentals and not args.no_fundamentals:
+        if cfg.strategy.use_fundamentals and fundamentals:
             fscore = score_fundamentals(fetch_fundamentals(s))[0]
         rows.append(strategy.analyze(s, df, fscore).to_dict())
     rows.sort(key=lambda r: r["score"], reverse=True)
+    return rows
+
+
+def cmd_scan(cfg: AppConfig, args, base: Path) -> int:
+    rows = run_scan(cfg, base, args.source, args.symbols, not args.no_fundamentals)
     print(json.dumps(rows, indent=2))
     return 0
 
 
-def _engine(cfg: AppConfig, base: Path, source: str):
+def make_engine(cfg: AppConfig, base: Path, source: str):
     from autotrader.brokers import make_broker
     from autotrader.data import make_provider
     from autotrader.engine import TradingEngine
@@ -119,9 +147,9 @@ def _engine(cfg: AppConfig, base: Path, source: str):
 
 
 def cmd_run(cfg: AppConfig, args, base: Path) -> int:
-    engine = _engine(cfg, base, args.source)
+    engine = make_engine(cfg, base, args.source)
     as_of = date.fromisoformat(args.as_of) if args.as_of else None
-    print(f"mode: {_mode_label(cfg)}")
+    print(f"mode: {mode_label(cfg)}")
     rep = engine.run_once(as_of)
     print(
         json.dumps(
@@ -137,22 +165,22 @@ def cmd_run(cfg: AppConfig, args, base: Path) -> int:
             indent=2,
         )
     )
-    _write_dashboard(cfg, base, engine)
+    write_dashboard(cfg, base, engine)
     return 0
 
 
-def _write_dashboard(cfg, base, engine) -> Path:
+def write_dashboard(cfg, base, engine) -> Path:
     from autotrader.report import collect_status, dashboard_html
 
-    status = collect_status(engine.journal, engine.guard, engine.broker, _mode_label(cfg))
+    status = collect_status(engine.journal, engine.guard, engine.broker, mode_label(cfg))
     path = base / cfg.state_dir / "dashboard.html"
     path.write_text(dashboard_html(status), encoding="utf-8")
     return path
 
 
 def cmd_dashboard(cfg: AppConfig, args, base: Path) -> int:
-    engine = _engine(cfg, base, args.source)
-    print(f"dashboard: {_write_dashboard(cfg, base, engine)}")
+    engine = make_engine(cfg, base, args.source)
+    print(f"dashboard: {write_dashboard(cfg, base, engine)}")
     return 0
 
 
@@ -164,7 +192,7 @@ def cmd_kill(cfg: AppConfig, args, base: Path) -> int:
         + (" now." if args.flatten else ".")
     )
     if args.flatten:
-        engine = _engine(cfg, base, args.source)
+        engine = make_engine(cfg, base, args.source)
         for res in engine.broker.close_all({}, "kill_switch"):
             engine.journal.order(res, None)
             print(f"close {res.symbol}: {'ok' if res.ok else res.message}")
@@ -181,59 +209,9 @@ def cmd_release(cfg: AppConfig, args, base: Path) -> int:
 
 
 def cmd_serve(cfg: AppConfig, args, base: Path) -> int:
-    from autotrader.report import collect_status, dashboard_html
+    from autotrader.server import serve
 
-    engine = _engine(cfg, base, args.source)
-    token = secrets.token_urlsafe(16)
-
-    class Handler(BaseHTTPRequestHandler):
-        def _send(self, code: int, body: str) -> None:
-            data = body.encode("utf-8")
-            self.send_response(code)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def do_GET(self):  # noqa: N802
-            if self.path not in ("/", "/index.html"):
-                return self._send(404, "not found")
-            status = collect_status(engine.journal, engine.guard, engine.broker, _mode_label(cfg))
-            status["interactive"] = True
-            page = dashboard_html(status).replace(
-                "</form>", f"<input type='hidden' name='token' value='{token}'></form>"
-            )
-            self._send(200, page)
-
-        def do_POST(self):  # noqa: N802
-            length = int(self.headers.get("Content-Length") or 0)
-            form = parse_qs(self.rfile.read(length).decode("utf-8"))
-            if form.get("token", [""])[0] != token:
-                return self._send(403, "invalid token")
-            if self.path == "/kill":
-                engine.guard.engage_kill_switch("dashboard")
-                for res in engine.broker.close_all({}, "kill_switch"):
-                    engine.journal.order(res, None)
-                engine.journal.event("kill switch engaged from dashboard", "critical")
-            elif self.path == "/release":
-                engine.guard.release_kill_switch()
-                engine.journal.event("kill switch released from dashboard", "warning")
-            else:
-                return self._send(404, "not found")
-            self.send_response(303)
-            self.send_header("Location", "/")
-            self.end_headers()
-
-        def log_message(self, *a):  # quiet
-            return
-
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"dashboard on http://127.0.0.1:{args.port} (local only, Ctrl+C to stop)")
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    return 0
+    return serve(cfg, base, args.source, args.port, open_browser=args.open)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -260,6 +238,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     v = sub.add_parser("serve", help="local dashboard with kill switch button")
     v.add_argument("--port", type=int, default=8765)
+    v.add_argument("--open", action="store_true", help="open the browser automatically")
 
     k = sub.add_parser("kill", help="engage kill switch (blocks all new trades)")
     k.add_argument("--reason", default="manual")

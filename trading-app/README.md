@@ -65,7 +65,39 @@ posição continua protegida mesmo se o seu computador desligar).
 - Saídas nunca são bloqueadas, para que o risco sempre possa ser reduzido.
 - Chaves só por variáveis de ambiente, nunca em arquivo.
 
-## Instalação
+## Abrir com um clique
+
+**Windows**
+
+1. Baixe a pasta `trading-app` (veja "Download" abaixo) e coloque onde quiser,
+   por exemplo em Documentos.
+2. Dê dois cliques em **`Abrir Autotrader.bat`**.
+   - Na primeira vez ele instala o que falta (o Python gratuito, se você não
+     tiver, e as bibliotecas) e cria o atalho **Autotrader** na Área de Trabalho.
+     Leva de 1 a 3 minutos.
+   - Se o Windows mostrar "O Windows protegeu o computador", clique em
+     **Mais informações → Executar assim mesmo** (o arquivo é um script de texto,
+     pode abrir no Bloco de Notas para conferir).
+3. O painel abre sozinho no navegador. Daí em diante é só clicar no atalho
+   **Autotrader** da Área de Trabalho.
+
+**macOS:** dois cliques em `Abrir Autotrader.command` (na primeira vez, botão
+direito → Abrir). **Linux:** `./abrir-autotrader.sh`.
+
+No painel há três botões: **Analisar mercado agora** (só mostra os sinais, não
+envia ordens), **Executar ciclo do dia** (vende o que bateu stop/alvo e compra os
+novos sinais, em simulação) e **Backtest de 15 anos** (gera o relatório). Com o app aberto, o **ciclo do dia roda sozinho** de segunda a sexta às 19h
+(horário do seu computador, depois do fechamento de Nova York; mude em
+`auto_run_time` no `config.yaml`). O botão
+vermelho **KILL SWITCH** para tudo e zera as posições. Para encerrar o app, feche
+a janela preta.
+
+### Download
+
+Depois que o PR for aprovado: na página do repositório no GitHub, botão verde
+**Code → Download ZIP**, extraia e abra a pasta `trading-app`.
+
+### Instalação manual (opcional, para quem usa terminal)
 
 ```bash
 cd trading-app
@@ -74,27 +106,18 @@ pip install -r requirements.txt
 cp config.example.yaml config.yaml
 ```
 
-## Uso
+## Uso pela linha de comando (opcional)
 
 ```bash
-# 1) Backtest de 15 anos (gera reports/autotrader_backtest_<data>.html e .json)
 python -m autotrader --config config.yaml backtest --years 15
-
-# 2) Ver os sinais de hoje, sem enviar ordens
 python -m autotrader --config config.yaml scan
-
-# 3) Um ciclo diário: gerencia saídas e abre novas posições (simulação local)
 python -m autotrader --config config.yaml run
-
-# 4) Painel no navegador do computador ou do celular na mesma máquina
-python -m autotrader --config config.yaml serve      # http://127.0.0.1:8765
-
-# Emergência
+python -m autotrader --config config.yaml serve --open   # o mesmo painel do clique
 python -m autotrader --config config.yaml kill --flatten
 python -m autotrader --config config.yaml release --reset-breaker
 ```
 
-### Rodar todo dia automaticamente (grátis)
+### Rodar todo dia sem deixar o app aberto (opcional)
 
 Rode `run` uma vez por dia, depois do fechamento de Nova York. O pregão fecha às
 17h ou 18h de Brasília, conforme o horário de verão americano; 19h serve o ano todo.

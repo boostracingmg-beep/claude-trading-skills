@@ -1,0 +1,307 @@
+"""Local web app: dashboard plus one-click buttons (analyze, daily cycle, backtest, kill switch).
+
+Binds to 127.0.0.1 only. Every POST carries a per-start random token so other
+websites cannot trigger actions. Long jobs run in a background thread; the
+page refreshes itself while a job is running.
+"""
+
+from __future__ import annotations
+
+import html
+import secrets
+import threading
+import traceback
+import webbrowser
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote
+
+from autotrader.config import AppConfig
+
+JOB_LABELS = {
+    "scan": "Analisar mercado agora",
+    "run": "Executar ciclo do dia",
+    "backtest": "Backtest de 15 anos",
+}
+
+
+def _px(v) -> str:
+    return "—" if v is None else f"{v:,.2f}"
+
+
+class App:
+    def __init__(self, cfg: AppConfig, base: Path, source: str):
+        from autotrader.cli import make_engine
+
+        self.cfg = cfg
+        self.base = base
+        self.source = source
+        self.engine = make_engine(cfg, base, source)
+        self.token = secrets.token_urlsafe(16)
+        self.lock = threading.Lock()  # guards engine/broker/journal
+        self.job: dict = {"name": "", "state": "idle", "started": "", "message": ""}
+        self.scan_rows: list[dict] = []
+        self.last_run: dict | None = None
+        self.last_backtest: Path | None = self._latest_report()
+
+    @property
+    def reports_dir(self) -> Path:
+        return self.base / "reports"
+
+    def _latest_report(self) -> Path | None:
+        files = (
+            sorted(self.reports_dir.glob("autotrader_backtest_*.html"))
+            if self.reports_dir.exists()
+            else []
+        )
+        return files[-1] if files else None
+
+    # ------------------------------------------------------------------ jobs
+    def start_job(self, name: str) -> bool:
+        if self.job["state"] == "running":
+            return False
+        self.job = {
+            "name": name,
+            "state": "running",
+            "started": datetime.now().strftime("%H:%M:%S"),
+            "message": "",
+        }
+        threading.Thread(target=self._run_job, args=(name,), daemon=True).start()
+        return True
+
+    def _run_job(self, name: str) -> None:
+        from autotrader.cli import run_backtest, run_scan, write_dashboard
+
+        try:
+            if name == "scan":
+                self.scan_rows = run_scan(self.cfg, self.base, self.source)
+                n = sum(1 for r in self.scan_rows if r["is_signal"])
+                msg = f"{len(self.scan_rows)} ações analisadas, {n} com sinal de compra."
+            elif name == "run":
+                with self.lock:
+                    rep = self.engine.run_once()
+                    write_dashboard(self.cfg, self.base, self.engine)
+                self.last_run = {
+                    "entries": rep.entries,
+                    "exits": rep.exits,
+                    "skipped": rep.skipped,
+                    "halted": rep.halted,
+                }
+                msg = (
+                    f"Ciclo concluído: {len(rep.entries)} compra(s), {len(rep.exits)} venda(s)."
+                    + (f" Parado: {rep.halted}" if rep.halted else "")
+                )
+            elif name == "backtest":
+                path, result = run_backtest(self.cfg, self.base, self.source)
+                self.last_backtest = path
+                m = result.metrics
+                msg = (
+                    f"Backtest pronto: CAGR {m.get('cagr_pct')}% (benchmark "
+                    f"{m.get('benchmark_cagr_pct')}%), drawdown {m.get('max_drawdown_pct')}%, "
+                    f"{m.get('trades')} operações."
+                )
+            else:
+                raise ValueError(name)
+            self.job.update(state="done", message=msg)
+        except Exception as exc:  # show the error on the page instead of crashing
+            traceback.print_exc()
+            self.job.update(state="error", message=f"Erro: {exc}")
+
+    # ------------------------------------------------------------- scheduler
+    @property
+    def _auto_state(self) -> Path:
+        return self.base / self.cfg.state_dir / "last_auto_run.txt"
+
+    def auto_run_due(self, now: datetime) -> bool:
+        """Weekday, past auto_run_time, and not yet run today (survives restarts)."""
+        if not self.cfg.auto_run_time or now.weekday() >= 5:
+            return False
+        hh, mm = (int(x) for x in self.cfg.auto_run_time.split(":"))
+        if (now.hour, now.minute) < (hh, mm):
+            return False
+        last = self._auto_state.read_text().strip() if self._auto_state.exists() else ""
+        return last != now.date().isoformat()
+
+    def auto_tick(self, now: datetime | None = None) -> bool:
+        now = now or datetime.now()
+        if self.auto_run_due(now) and self.start_job("run"):
+            self._auto_state.parent.mkdir(parents=True, exist_ok=True)
+            self._auto_state.write_text(now.date().isoformat())
+            return True
+        return False
+
+    def scheduler_loop(self, stop: threading.Event) -> None:
+        while not stop.wait(30):
+            try:
+                self.auto_tick()
+            except Exception:  # never let the scheduler die silently
+                traceback.print_exc()
+
+    def schedule_text(self) -> str:
+        if not self.cfg.auto_run_time:
+            return "Ciclo automático desligado (auto_run_time vazio no config.yaml)."
+        last = self._auto_state.read_text().strip() if self._auto_state.exists() else "nunca"
+        return (
+            f"Ciclo automático: dias úteis às {self.cfg.auto_run_time}, enquanto o app estiver "
+            f"aberto. Última execução automática: {last}."
+        )
+
+    # ------------------------------------------------------------------ html
+    def _form(self, action: str, label: str, cls: str = "action", confirm: str = "") -> str:
+        onsubmit = f" onsubmit=\"return confirm('{confirm}')\"" if confirm else ""
+        disabled = " disabled" if self.job["state"] == "running" else ""
+        return (
+            f"<form method='post' action='{action}'{onsubmit}>"
+            f"<input type='hidden' name='token' value='{self.token}'>"
+            f"<button class='{cls}'{disabled}>{html.escape(label)}</button></form>"
+        )
+
+    def actions_html(self) -> str:
+        job = self.job
+        out = "<section class='card'><h2>Ações</h2><div class='actions'>"
+        out += self._form("/action/scan", "🔍 " + JOB_LABELS["scan"])
+        out += self._form(
+            "/action/run",
+            "▶ " + JOB_LABELS["run"],
+            confirm="Executar o ciclo: vender o que bateu stop/alvo e comprar novos sinais?",
+        )
+        out += self._form("/action/backtest", "📈 " + JOB_LABELS["backtest"])
+        out += "</div>"
+        out += f"<p class='sub'>{html.escape(self.schedule_text())}</p>"
+        if job["state"] == "running":
+            out += (
+                f"<p class='warn'>⏳ {html.escape(JOB_LABELS.get(job['name'], job['name']))} em "
+                f"andamento (desde {job['started']}). A página atualiza sozinha.</p>"
+            )
+        elif job["message"]:
+            cls = "down" if job["state"] == "error" else "up"
+            out += f"<p class='{cls}'>{html.escape(job['message'])}</p>"
+        if self.last_backtest:
+            out += (
+                f"<p><a class='link' href='/reports/{self.last_backtest.name}' target='_blank'>"
+                "Abrir último relatório de backtest →</a></p>"
+            )
+        out += "</section>"
+        if self.scan_rows:
+            out += "<section class='card'><h2>Análise de agora</h2><div class='scroll'><table>"
+            out += (
+                "<thead><tr><th>Ativo</th><th>Score</th><th>Sinal</th><th>Preço</th>"
+                "<th>Stop</th><th>Alvo</th><th>Motivo</th></tr></thead><tbody>"
+            )
+            for r in self.scan_rows:
+                sig = "<span class='pill ok'>COMPRA</span>" if r["is_signal"] else "—"
+                why = html.escape("; ".join(r.get("reasons", [])[:2]))
+                out += (
+                    f"<tr><td>{html.escape(r['symbol'])}</td><td>{r['score']}</td><td>{sig}</td>"
+                    f"<td>{_px(r['close'])}</td><td>{_px(r.get('stop'))}</td>"
+                    f"<td>{_px(r.get('target'))}</td><td class='wrap'>{why}</td></tr>"
+                )
+            out += "</tbody></table></div><p class='sub'>Analisar não envia ordens.</p></section>"
+        return out
+
+    def page(self) -> str:
+        from autotrader.cli import mode_label
+        from autotrader.report import collect_status, dashboard_html
+
+        with self.lock:
+            status = collect_status(
+                self.engine.journal, self.engine.guard, self.engine.broker, mode_label(self.cfg)
+            )
+        status["interactive"] = True
+        page = dashboard_html(status, extra_top=self.actions_html())
+        page = page.replace(
+            "</form>", f"<input type='hidden' name='token' value='{self.token}'></form>"
+        )
+        if self.job["state"] == "running":
+            page = page.replace("<head>", "<head><meta http-equiv='refresh' content='3'>", 1)
+        return page
+
+    # --------------------------------------------------------------- safety
+    def kill(self) -> None:
+        with self.lock:
+            self.engine.guard.engage_kill_switch("dashboard")
+            for res in self.engine.broker.close_all({}, "kill_switch"):
+                self.engine.journal.order(res, None)
+            self.engine.journal.event("kill switch engaged from dashboard", "critical")
+
+    def release(self) -> None:
+        with self.lock:
+            self.engine.guard.release_kill_switch()
+            self.engine.journal.event("kill switch released from dashboard", "warning")
+
+
+def make_handler(app: App):
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, code: int, body: str | bytes, ctype: str = "text/html; charset=utf-8"):
+            data = body.encode("utf-8") if isinstance(body, str) else body
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):  # noqa: N802
+            if self.path in ("/", "/index.html"):
+                return self._send(200, app.page())
+            if self.path.startswith("/reports/"):
+                name = Path(unquote(self.path[len("/reports/") :])).name  # no path traversal
+                target = app.reports_dir / name
+                if target.suffix in (".html", ".json") and target.is_file():
+                    ctype = (
+                        "text/html; charset=utf-8"
+                        if target.suffix == ".html"
+                        else "application/json"
+                    )
+                    return self._send(200, target.read_bytes(), ctype)
+            return self._send(404, "não encontrado")
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            form = parse_qs(self.rfile.read(length).decode("utf-8"))
+            if form.get("token", [""])[0] != app.token:
+                return self._send(403, "token inválido: recarregue a página")
+            if self.path == "/kill":
+                app.kill()
+            elif self.path == "/release":
+                app.release()
+            elif self.path.startswith("/action/") and self.path[len("/action/") :] in JOB_LABELS:
+                app.start_job(self.path[len("/action/") :])
+            else:
+                return self._send(404, "não encontrado")
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.end_headers()
+
+        def log_message(self, *a):  # keep the console quiet
+            return
+
+    return Handler
+
+
+def serve(cfg: AppConfig, base: Path, source: str, port: int, open_browser: bool = False) -> int:
+    app = App(cfg, base, source)
+    server = None
+    for p in range(port, port + 10):  # pick a free port if the default is taken
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", p), make_handler(app))
+            port = p
+            break
+        except OSError:
+            continue
+    if server is None:
+        print(f"error: no free port between {port} and {port + 9}")
+        return 1
+    stop = threading.Event()
+    threading.Thread(target=app.scheduler_loop, args=(stop,), daemon=True).start()
+    url = f"http://127.0.0.1:{port}"
+    print(f"Autotrader aberto em {url}  (feche esta janela para encerrar)")
+    if open_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+    return 0
