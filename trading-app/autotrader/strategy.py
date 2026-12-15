@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from autotrader import indicators as ind
+from autotrader.assets import FOREX, asset_class
 from autotrader.config import StrategyConfig
 from autotrader.fibonacci import FibLevels, fib_levels, find_last_swing
 
@@ -76,6 +77,7 @@ class FeatureCache:
         self.rsi = ind.rsi(close, cfg.rsi_period)
         self.atr = ind.atr(df, cfg.atr_period)
         self.macd_hist = ind.macd(close)["hist"]
+        self.ichimoku = ind.ichimoku(df)
 
 
 class ConfluenceStrategy:
@@ -183,18 +185,32 @@ class ConfluenceStrategy:
             else:
                 a.reasons.append("invalid stop above entry")
 
+        min_rr = cfg.min_reward_risk
+        ichi_ok = True
+        if asset_class(symbol) == FOREX:
+            min_rr = max(min_rr, cfg.forex_min_reward_risk)
+            if cfg.forex_ichimoku_filter:
+                ic = features.ichimoku.iloc[i]
+                ichi_ok = bool(
+                    pd.notna(ic["cloud_top"])
+                    and a.close > ic["cloud_top"]
+                    and ic["tenkan"] >= ic["kijun"]
+                )
+                if not ichi_ok:
+                    a.reasons.append("Ichimoku: price not above the cloud / Tenkan below Kijun")
         fund_ok = (
             not cfg.use_fundamentals
             or fundamental_score is None
             or fundamental_score >= cfg.min_fundamental_score
         )
-        rr_ok = a.reward_risk is not None and a.reward_risk >= cfg.min_reward_risk
+        rr_ok = a.reward_risk is not None and a.reward_risk >= min_rr
         if a.reward_risk is not None and not rr_ok:
-            a.reasons.append(f"reward/risk {a.reward_risk:.2f} below {cfg.min_reward_risk}")
+            a.reasons.append(f"reward/risk {a.reward_risk:.2f} below {min_rr}")
         if a.score < cfg.min_score:
             a.reasons.append(f"score {a.score:.0f} below {cfg.min_score:.0f}")
         a.is_signal = bool(
             a.trend_ok
+            and ichi_ok
             and a.fib_ok
             and a.confirm_ok
             and rr_ok

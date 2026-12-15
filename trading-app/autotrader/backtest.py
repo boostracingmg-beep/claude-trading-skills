@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
+from autotrader.assets import QTY_STEP, asset_class
 from autotrader.config import AppConfig
 from autotrader.positions import ManagedPosition, evaluate_bar, ratchet_stop
 from autotrader.risk import size_position
@@ -27,7 +28,7 @@ from autotrader.strategy import ConfluenceStrategy, FeatureCache
 @dataclass
 class ClosedTrade:
     symbol: str
-    qty: int
+    qty: float
     entry_date: str
     entry_price: float
     exit_date: str
@@ -150,7 +151,14 @@ class Backtester:
                 equity = cash + sum(
                     p.qty * last_close.get(s, p.entry_price) for s, p in open_pos.items()
                 )
-                qty = size_position(equity, fill, a.stop, self.cfg.risk, buying_power=cash)
+                qty = size_position(
+                    equity,
+                    fill,
+                    a.stop,
+                    self.cfg.risk,
+                    buying_power=cash,
+                    step=QTY_STEP[asset_class(a.symbol)],
+                )
                 if qty <= 0:
                     continue
                 cash -= qty * fill + qty * self.comm

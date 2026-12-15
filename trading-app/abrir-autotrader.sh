@@ -19,10 +19,10 @@ if [ ! -x .venv/bin/python ]; then
   echo "Preparando o Autotrader pela primeira vez (1 a 3 minutos)..."
   "$PY" -m venv .venv || { read -r -p "Erro ao criar o ambiente. Enter para sair"; exit 1; }
 fi
-if [ ! -f .venv/instalado.ok ]; then
+if [ ! -f .venv/instalado-v2.ok ]; then
   .venv/bin/python -m pip install --disable-pip-version-check -q -r requirements.txt \
     || { read -r -p "Erro ao instalar dependencias. Enter para sair"; exit 1; }
-  touch .venv/instalado.ok
+  touch .venv/instalado-v2.ok
 fi
 [ -f config.yaml ] || cp config.example.yaml config.yaml
 

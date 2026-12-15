@@ -8,11 +8,14 @@ is halted.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
 
+from autotrader.assets import QTY_STEP, STOCK, asset_class
 from autotrader.brokers.base import Broker
 from autotrader.config import AppConfig
 from autotrader.fundamentals import fetch_fundamentals, score_fundamentals
@@ -52,6 +55,17 @@ class TradingEngine:
         self.fundamentals_fn = fundamentals_fn or (
             lambda s: score_fundamentals(fetch_fundamentals(s))[0]
         )
+
+    @property
+    def _processed_path(self) -> Path:
+        return Path(self.journal.path).parent / "processed_bars.json"
+
+    def _load_processed(self) -> dict:
+        p = self._processed_path
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+    def _save_processed(self, data: dict) -> None:
+        self._processed_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     def _history(self, symbol: str, as_of: date) -> pd.DataFrame | None:
         try:
@@ -120,8 +134,10 @@ class TradingEngine:
             if df is None:
                 continue
             bar = df.iloc[-1]
-            if str(df.index[-1].date()) <= pos.entry_date:
-                continue  # entered on this bar; manage from the next one
+            bar_date = str(df.index[-1].date())
+            if bar_date <= max(pos.entry_date, pos.last_bar):
+                continue  # bar already processed (or the entry bar); e.g. stocks on weekends
+            pos.last_bar = bar_date
             dec = evaluate_bar(
                 pos,
                 float(bar["open"]),
@@ -147,25 +163,45 @@ class TradingEngine:
     def _scan_and_enter(self, report: CycleReport, histories: dict[str, pd.DataFrame]) -> None:
         candidates: list[Analysis] = []
         held_now = {p.symbol for p in self.broker.get_positions()}
+        processed = self._load_processed()
+        today = date.fromisoformat(report.as_of)
         for sym in self.cfg.universe:
             df = histories.get(sym)
             if df is None:
                 continue
+            bar_date = str(df.index[-1].date())
+            if processed.get(sym) == bar_date:
+                continue  # no new bar since the last cycle (market closed)
+            processed[sym] = bar_date
+            if (today - df.index[-1].date()).days > 5:
+                self.journal.event(f"{sym}: last bar {bar_date} is stale; skipped", "warning")
+                continue
             fscore = None
-            if self.cfg.strategy.use_fundamentals:
+            if self.cfg.strategy.use_fundamentals and asset_class(sym) == STOCK:
                 fscore = self.fundamentals_fn(sym)
             a = self.strategy.analyze(sym, df, fundamental_score=fscore)
             report.analyses.append(a.to_dict())
             self.journal.signal(a.to_dict())
             if a.is_signal and sym not in held_now:
                 candidates.append(a)
+        self._save_processed(processed)
         candidates.sort(key=lambda a: a.score, reverse=True)
 
         for a in candidates:
             account = self.broker.get_account()
             held = {p.symbol for p in self.broker.get_positions()}
+            bp = (
+                self.broker.buying_power_for(a.symbol)
+                if hasattr(self.broker, "buying_power_for")
+                else account.buying_power
+            )
             qty = size_position(
-                account.equity, a.entry, a.stop, self.cfg.risk, account.buying_power
+                account.equity,
+                a.entry,
+                a.stop,
+                self.cfg.risk,
+                bp,
+                step=QTY_STEP[asset_class(a.symbol)],
             )
             ok, why = self.guard.can_open(a.symbol, qty, a.entry, account.equity, held)
             if not ok:
@@ -190,7 +226,7 @@ class TradingEngine:
                 symbol=a.symbol,
                 qty=qty,
                 entry_price=fill,
-                entry_date=report.as_of,
+                entry_date=str(a.date.date()),
                 stop=a.stop,
                 target=a.target,
                 initial_stop=a.stop,

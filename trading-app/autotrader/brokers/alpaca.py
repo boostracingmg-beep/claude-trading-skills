@@ -11,6 +11,7 @@ import os
 import sys
 import time
 
+from autotrader.assets import CRYPTO, alpaca_symbol, asset_class, from_alpaca_symbol
 from autotrader.brokers.base import Account, Broker, BrokerPosition, OrderResult
 
 PAPER_URL = "https://paper-api.alpaca.markets"
@@ -63,23 +64,29 @@ class AlpacaBroker(Broker):
     def get_positions(self) -> list[BrokerPosition]:
         return [
             BrokerPosition(
-                p["symbol"], float(p["qty"]), float(p["avg_entry_price"]), float(p["current_price"])
+                from_alpaca_symbol(p["symbol"], p.get("asset_class", "")),
+                float(p["qty"]),
+                float(p["avg_entry_price"]),
+                float(p["current_price"]),
             )
             for p in self._req("GET", "/v2/positions")
             if p.get("side", "long") == "long"
         ]
 
     def buy(self, symbol, qty, ref_price, stop_loss=None, take_profit=None, client_order_id=""):
+        crypto = asset_class(symbol) == CRYPTO
         body = {
-            "symbol": symbol,
-            "qty": str(int(qty)),
+            "symbol": alpaca_symbol(symbol),
+            "qty": f"{qty:.6f}".rstrip("0").rstrip(".") if crypto else str(int(qty)),
             "side": "buy",
             "type": "market",
-            "time_in_force": "day",
+            # Crypto trades 24/7 and Alpaca accepts gtc/ioc for it, not day.
+            "time_in_force": "gtc" if crypto else "day",
         }
         if client_order_id:
             body["client_order_id"] = client_order_id
-        if stop_loss and take_profit:
+        # Alpaca has no bracket orders for crypto: exits are managed by the app.
+        if stop_loss and take_profit and not crypto:
             # Server-side protection survives an app crash.
             body["order_class"] = "bracket"
             body["time_in_force"] = "gtc"
@@ -93,9 +100,12 @@ class AlpacaBroker(Broker):
 
     def close_position(self, symbol, ref_price, reason=""):
         try:
-            for o in self._req("GET", "/v2/orders", params={"status": "open", "symbols": symbol}):
+            orders = self._req(
+                "GET", "/v2/orders", params={"status": "open", "symbols": alpaca_symbol(symbol)}
+            )
+            for o in orders:
                 self._req("DELETE", f"/v2/orders/{o['id']}")
-            o = self._req("DELETE", f"/v2/positions/{symbol}")
+            o = self._req("DELETE", f"/v2/positions/{alpaca_symbol(symbol).replace('/', '')}")
         except AlpacaError as exc:
             return OrderResult(ok=False, symbol=symbol, side="sell", message=str(exc))
         return OrderResult(

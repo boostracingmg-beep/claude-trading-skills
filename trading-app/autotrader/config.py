@@ -29,8 +29,12 @@ class StrategyConfig:
     target_extension: float = 1.272
     min_reward_risk: float = 1.5
     min_score: float = 65.0
-    use_fundamentals: bool = True
+    use_fundamentals: bool = True  # stocks only
     min_fundamental_score: float = 40.0
+    # Forex (guidance from the forex-trading-expert skill): R:R >= 2 and the
+    # Ichimoku filter (price above the cloud, Tenkan >= Kijun).
+    forex_min_reward_risk: float = 2.0
+    forex_ichimoku_filter: bool = True
 
 
 @dataclass
@@ -55,7 +59,10 @@ class ExitConfig:
 
 @dataclass
 class BrokerConfig:
-    name: str = "paper"  # "paper" or "alpaca"
+    name: str = "paper"  # stocks: "paper" or "alpaca"
+    crypto: str = "same"  # "same" (use `name`), "paper" or "alpaca"
+    forex: str = "paper"  # "paper", "mt5" (free MT5 demo, Windows) or "oanda" (free practice)
+    mt5_symbol_suffix: str = ""  # some MT5 brokers name symbols like EURUSD.m or EURUSDm
     mode: str = "paper"  # "paper" or "live"
     live_enabled: bool = False
     paper_starting_cash: float = 100_000.0
@@ -66,7 +73,15 @@ class BrokerConfig:
 @dataclass
 class AppConfig:
     universe: list[str] = field(
-        default_factory=lambda: ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "JPM", "XOM"]
+        default_factory=lambda: [
+            "AAPL",
+            "MSFT",
+            "NVDA",
+            "BTC-USD",
+            "ETH-USD",
+            "EURUSD=X",
+            "GBPUSD=X",
+        ]
     )
     benchmark: str = "SPY"
     data_dir: str = "state/data"
@@ -94,6 +109,16 @@ class AppConfig:
             raise ConfigError("risk.max_order_notional must be > 0")
         if self.broker.name not in ("paper", "alpaca"):
             raise ConfigError("broker.name must be 'paper' or 'alpaca'")
+        if self.broker.crypto not in ("same", "paper", "alpaca"):
+            raise ConfigError("broker.crypto must be 'same', 'paper' or 'alpaca'")
+        if self.broker.forex not in ("paper", "mt5", "oanda"):
+            raise ConfigError("broker.forex must be 'paper', 'mt5' or 'oanda'")
+        from autotrader.assets import validate_symbol
+
+        for sym in self.universe:
+            err = validate_symbol(sym)
+            if err:
+                raise ConfigError(err)
         if self.broker.mode not in ("paper", "live"):
             raise ConfigError("broker.mode must be 'paper' or 'live'")
         if self.auto_run_time:

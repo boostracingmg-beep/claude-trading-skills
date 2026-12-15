@@ -1,4 +1,4 @@
-# Autotrader: ciclo automático de trade (ações EUA)
+# Autotrader: ciclo automático de trade (ações EUA, cripto e forex)
 
 App modular que automatiza o ciclo completo de uma operação, da análise até a
 liquidação da posição, reunindo o conhecimento das skills deste repositório.
@@ -9,6 +9,27 @@ painel web local, sem hospedagem paga.
 > futuro. O app começa sempre em **simulação (paper)**. Dinheiro real exige
 > três travas explícitas (veja "Modo ao vivo"). Isto não é recomendação de
 > investimento.
+
+## Mercados
+
+| Mercado | Exemplos (tickers do Yahoo) | Dados (grátis) | Corretora para testar (grátis) |
+|---|---|---|---|
+| Ações EUA | `AAPL`, `MSFT` | Yahoo Finance | Simulação local ou Alpaca paper |
+| Cripto | `BTC-USD`, `ETH-USD`, `SOL-USD` | Yahoo Finance (desde ~2014–2020, conforme a moeda) | Simulação local ou Alpaca paper (cripto incluído) |
+| Forex | `EURUSD=X`, `GBPUSD=X`, `AUDUSD=X` | Yahoo Finance | Simulação local, MetaTrader 5 (conta demo) ou OANDA practice |
+
+Edite a lista `universe` no `config.yaml` para escolher os ativos.
+
+- **Cripto** opera 24/7: o ciclo automático roda todos os dias, inclusive fim de
+  semana, e as quantidades são fracionadas (ex.: 0,0123 BTC). Fundamentos não se
+  aplicam. Na Alpaca, cripto não aceita ordem bracket, então stop e alvo são
+  geridos pelo app no ciclo diário.
+- **Forex**: só pares cotados em dólar (EURUSD, GBPUSD, AUDUSD, NZDUSD), para o
+  lucro e o prejuízo ficarem sempre em US$. **Sem alavancagem**: o tamanho segue
+  os mesmos limites de risco das ações, por isso as posições são pequenas.
+  Seguindo o guia da skill *forex-trading-expert*, forex exige ganho/risco de
+  pelo menos 1:2 e preço acima da nuvem do Ichimoku (Tenkan ≥ Kijun).
+- O app nunca opera vendido (short) em nenhum mercado.
 
 ## Como funciona
 
@@ -86,7 +107,8 @@ direito → Abrir). **Linux:** `./abrir-autotrader.sh`.
 
 No painel há três botões: **Analisar mercado agora** (só mostra os sinais, não
 envia ordens), **Executar ciclo do dia** (vende o que bateu stop/alvo e compra os
-novos sinais, em simulação) e **Backtest de 15 anos** (gera o relatório). Com o app aberto, o **ciclo do dia roda sozinho** de segunda a sexta às 19h
+novos sinais, em simulação) e **Backtest de 15 anos** (gera o relatório). Com o app aberto, o **ciclo do dia roda sozinho** às 19h (todos os dias se
+houver cripto na lista; senão, de segunda a sexta)
 (horário do seu computador, depois do fechamento de Nova York; mude em
 `auto_run_time` no `config.yaml`). O botão
 vermelho **KILL SWITCH** para tudo e zera as posições. Para encerrar o app, feche
@@ -133,7 +155,28 @@ Rode `run` uma vez por dia, depois do fechamento de Nova York. O pregão fecha �
    export ALPACA_API_KEY=...
    export ALPACA_SECRET_KEY=...
    ```
-3. No `config.yaml`: `broker: {name: alpaca, mode: paper}`.
+3. No `config.yaml`: `broker: {name: alpaca, mode: paper}`. Cripto vai junto
+   para a Alpaca (`crypto: same`).
+
+## Forex no MetaTrader 5 (conta demo grátis, Windows)
+
+1. Instale o MetaTrader 5 de qualquer corretora que ofereça conta **demo**
+   gratuita e abra uma conta demo em dólar (USD).
+2. No MT5, ligue o botão **Algo Trading** (sem isso toda ordem volta com erro 10027).
+3. Deixe o MT5 aberto e logado. No `config.yaml`: `broker: {forex: mt5}`. Se a
+   corretora usa sufixo no nome (ex.: `EURUSD.m`), preencha `mt5_symbol_suffix`.
+4. O app só aceita conta **demo** enquanto `mode` for `paper`.
+
+A integração segue as armadilhas listadas na skill *mt5-python-bridge-for-forex-bots*
+(himanshuj16/algo-trading-skills, Apache-2.0): lote mínimo e passo lidos da
+corretora, modo de preenchimento correto (FOK/IOC), stop e alvo validados antes de
+enviar, ordem enviada uma única vez (sem reenvio quando a resposta é ambígua) e
+identificação das posições do robô pelo *magic number*.
+
+## Forex na OANDA (practice, grátis)
+
+Crie uma conta practice, gere um token e defina `OANDA_API_TOKEN` e
+`OANDA_ACCOUNT_ID` nas variáveis de ambiente. No `config.yaml`: `broker: {forex: oanda}`.
 
 ### Modo ao vivo (dinheiro real)
 
@@ -155,6 +198,8 @@ Só depois de meses de paper com resultados consistentes. Exige as três travas:
 - No modo Alpaca, o stop móvel (break-even/trailing) é aplicado pelo app no ciclo
   diário e a venda sai a mercado; na corretora fica o stop inicial da ordem
   bracket como proteção. O preço real de saída pode diferir do backtest.
+- Cripto tem menos de 15 anos de histórico no Yahoo (BTC desde 2014, outras
+  moedas bem menos); o backtest usa o que existir para cada ativo.
 - Poucas operações (< 30) não têm valor estatístico; o relatório avisa.
 
 ## Testes

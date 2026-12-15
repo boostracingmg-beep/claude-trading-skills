@@ -19,7 +19,7 @@ from autotrader.config import ExitConfig
 @dataclass
 class ManagedPosition:
     symbol: str
-    qty: int
+    qty: float
     entry_price: float
     entry_date: str
     stop: float
@@ -27,6 +27,7 @@ class ManagedPosition:
     initial_stop: float
     highest_close: float
     bars_held: int = 0
+    last_bar: str = ""  # date of the last bar already processed
 
     @property
     def initial_risk(self) -> float:

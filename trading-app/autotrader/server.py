@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote
 
+from autotrader.assets import CRYPTO, LABELS_PT, asset_class
 from autotrader.config import AppConfig
 
 JOB_LABELS = {
@@ -115,8 +116,11 @@ class App:
 
     def auto_run_due(self, now: datetime) -> bool:
         """Weekday, past auto_run_time, and not yet run today (survives restarts)."""
-        if not self.cfg.auto_run_time or now.weekday() >= 5:
+        if not self.cfg.auto_run_time:
             return False
+        has_crypto = any(asset_class(s) == CRYPTO for s in self.cfg.universe)
+        if now.weekday() >= 5 and not has_crypto:
+            return False  # stocks and forex are closed on weekends
         hh, mm = (int(x) for x in self.cfg.auto_run_time.split(":"))
         if (now.hour, now.minute) < (hh, mm):
             return False
@@ -142,8 +146,13 @@ class App:
         if not self.cfg.auto_run_time:
             return "Ciclo automático desligado (auto_run_time vazio no config.yaml)."
         last = self._auto_state.read_text().strip() if self._auto_state.exists() else "nunca"
+        days = (
+            "todos os dias (cripto opera 24/7)"
+            if any(asset_class(s) == CRYPTO for s in self.cfg.universe)
+            else "dias úteis"
+        )
         return (
-            f"Ciclo automático: dias úteis às {self.cfg.auto_run_time}, enquanto o app estiver "
+            f"Ciclo automático: {days} às {self.cfg.auto_run_time}, enquanto o app estiver "
             f"aberto. Última execução automática: {last}."
         )
 
@@ -186,14 +195,15 @@ class App:
         if self.scan_rows:
             out += "<section class='card'><h2>Análise de agora</h2><div class='scroll'><table>"
             out += (
-                "<thead><tr><th>Ativo</th><th>Score</th><th>Sinal</th><th>Preço</th>"
+                "<thead><tr><th>Ativo</th><th>Tipo</th><th>Score</th><th>Sinal</th><th>Preço</th>"
                 "<th>Stop</th><th>Alvo</th><th>Motivo</th></tr></thead><tbody>"
             )
             for r in self.scan_rows:
                 sig = "<span class='pill ok'>COMPRA</span>" if r["is_signal"] else "—"
                 why = html.escape("; ".join(r.get("reasons", [])[:2]))
                 out += (
-                    f"<tr><td>{html.escape(r['symbol'])}</td><td>{r['score']}</td><td>{sig}</td>"
+                    f"<tr><td>{html.escape(r['symbol'])}</td>"
+                    f"<td>{LABELS_PT[asset_class(r['symbol'])]}</td><td>{r['score']}</td><td>{sig}</td>"
                     f"<td>{_px(r['close'])}</td><td>{_px(r.get('stop'))}</td>"
                     f"<td>{_px(r.get('target'))}</td><td class='wrap'>{why}</td></tr>"
                 )

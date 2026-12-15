@@ -16,6 +16,8 @@ from datetime import datetime
 
 import pandas as pd
 
+from autotrader.assets import LABELS_PT, asset_class
+
 CSS = """
 :root{--bg:#0b1220;--card:#121b2e;--line:#1f2a40;--text:#e6ecf5;--muted:#8a97ad;
 --accent:#2dd4bf;--up:#22c55e;--down:#ef4444;--warn:#f59e0b}
@@ -265,6 +267,7 @@ def dashboard_html(status: dict, extra_top: str = "") -> str:
             status.get("positions", []),
             [
                 ("symbol", "Ativo"),
+                ("kind", "Tipo"),
                 ("qty", "Qtd"),
                 ("entry_price", "Entrada"),
                 ("stop", "Stop"),
@@ -319,12 +322,15 @@ def dashboard_html(status: dict, extra_top: str = "") -> str:
         )
         + "</section>"
     )
-    return _page("Autotrader", "Ações EUA · ciclo automático de trade", body)
+    return _page("Autotrader", "Ações EUA, cripto e forex · ciclo automático de trade", body)
 
 
 def collect_status(journal, guard, broker, mode_label: str) -> dict:
     acct = broker.get_account()
-    positions = [p.to_dict() for p in journal.load_positions().values()]
+    positions = [
+        {**p.to_dict(), "kind": LABELS_PT[asset_class(p.symbol)]}
+        for p in journal.load_positions().values()
+    ]
     trades = journal.rows("trades", 100)
     shown_trades = trades[:30]
     sigs, seen = [], set()

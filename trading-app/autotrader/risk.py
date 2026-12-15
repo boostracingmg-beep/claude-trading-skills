@@ -21,12 +21,16 @@ def size_position(
     stop: float,
     cfg: RiskConfig,
     buying_power: float | None = None,
-) -> int:
-    """Whole shares so a stop-out loses ~risk_per_trade_pct of equity, within caps."""
+    step: float = 1.0,
+) -> float:
+    """Quantity (multiple of ``step``) so a stop-out loses ~risk_per_trade_pct of equity.
+
+    ``step`` is 1 for shares and forex units, 0.000001 for crypto.
+    """
     if equity <= 0 or entry <= 0 or stop <= 0 or stop >= entry:
         return 0
     risk_dollars = equity * cfg.risk_per_trade_pct / 100
-    shares = math.floor(risk_dollars / (entry - stop))
+    qty = risk_dollars / (entry - stop)
     caps = [
         equity * cfg.max_position_pct / 100,
         cfg.max_order_notional,
@@ -34,8 +38,10 @@ def size_position(
     if buying_power is not None:
         caps.append(max(buying_power, 0.0))
     max_notional = min(caps)
-    shares = min(shares, math.floor(max_notional / entry))
-    return max(shares, 0)
+    qty = min(qty, max_notional / entry)
+    units = math.floor(qty / step + 1e-9)
+    out = round(units * step, 6)
+    return int(out) if step >= 1 else out
 
 
 @dataclass
@@ -120,7 +126,7 @@ class RiskGuard:
 
     # -------------------------------------------------------------- checks
     def can_open(
-        self, symbol: str, qty: int, price: float, equity: float, open_symbols: set[str]
+        self, symbol: str, qty: float, price: float, equity: float, open_symbols: set[str]
     ) -> tuple[bool, str]:
         """Every new entry passes here. Exits are always allowed."""
         if self.kill_switch_engaged():

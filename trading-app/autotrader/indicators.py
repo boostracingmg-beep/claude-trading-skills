@@ -50,3 +50,25 @@ def bollinger(series: pd.Series, period: int = 20, num_std: float = 2.0) -> pd.D
     mid = sma(series, period)
     std = series.rolling(window=period, min_periods=period).std()
     return pd.DataFrame({"mid": mid, "upper": mid + num_std * std, "lower": mid - num_std * std})
+
+
+def ichimoku(df: pd.DataFrame, tenkan: int = 9, kijun: int = 26, senkou: int = 52) -> pd.DataFrame:
+    """Ichimoku lines. ``cloud_top``/``cloud_bottom`` are the cloud *at* each bar,
+    i.e. Senkou spans computed ``kijun`` bars earlier (no look-ahead)."""
+
+    def mid(n):
+        return (
+            df["high"].rolling(n, min_periods=n).max() + df["low"].rolling(n, min_periods=n).min()
+        ) / 2
+
+    t, k = mid(tenkan), mid(kijun)
+    span_a = ((t + k) / 2).shift(kijun)
+    span_b = mid(senkou).shift(kijun)
+    return pd.DataFrame(
+        {
+            "tenkan": t,
+            "kijun": k,
+            "cloud_top": pd.concat([span_a, span_b], axis=1).max(axis=1, skipna=False),
+            "cloud_bottom": pd.concat([span_a, span_b], axis=1).min(axis=1, skipna=False),
+        }
+    )

@@ -22,9 +22,11 @@ if not exist ".venv\Scripts\python.exe" (
   echo Preparando o Autotrader pela primeira vez. Isso leva de 1 a 3 minutos...
   %PY% -m venv .venv || goto :erro
 )
-if not exist ".venv\instalado.ok" (
+if not exist ".venv\instalado-v2.ok" (
   ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements.txt || goto :erro
-  echo ok> ".venv\instalado.ok"
+  rem Opcional: pacote do MetaTrader 5 para forex em conta demo (so Windows). Falha nao impede o app.
+  ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q MetaTrader5 >nul 2>nul
+  echo ok> ".venv\instalado-v2.ok"
   powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Autotrader.lnk')); $s.TargetPath='%~dp0Abrir Autotrader.bat'; $s.WorkingDirectory='%~dp0'; $s.Save()" >nul 2>nul
   echo Atalho "Autotrader" criado na Area de Trabalho.
 )

@@ -1,6 +1,21 @@
 # Copy to config.yaml and adjust. Paper trading is the default.
 # API keys are NEVER stored here: use environment variables.
-universe: [AAPL, MSFT, NVDA, AMZN, GOOGL, META, JPM, XOM, UNH, COST]
+# Yahoo Finance tickers. Stocks: AAPL. Crypto: BTC-USD. Forex (USD-quoted only): EURUSD=X.
+universe:
+  - AAPL
+  - MSFT
+  - NVDA
+  - AMZN
+  - GOOGL
+  - META
+  - JPM
+  - XOM
+  - BTC-USD
+  - ETH-USD
+  - SOL-USD
+  - EURUSD=X
+  - GBPUSD=X
+  - AUDUSD=X
 benchmark: SPY
 data_dir: state/data
 state_dir: state
@@ -18,6 +33,8 @@ strategy:
   min_score: 65
   use_fundamentals: true    # live/paper only; ignored in backtests
   min_fundamental_score: 40
+  forex_min_reward_risk: 2.0   # forex needs at least 1:2
+  forex_ichimoku_filter: true  # forex: price above the Ichimoku cloud
 
 risk:
   risk_per_trade_pct: 1.0   # loss at the stop, % of equity
@@ -36,7 +53,10 @@ exits:
   max_holding_days: 40
 
 broker:
-  name: paper               # paper (local simulator) | alpaca
+  name: paper               # stocks: paper (local simulator) | alpaca
+  crypto: same              # same | paper | alpaca  (Alpaca paper trades crypto for free)
+  forex: paper              # paper | mt5 (free MT5 demo, Windows) | oanda (free practice)
+  mt5_symbol_suffix: ""     # e.g. ".m" if your MT5 broker names EURUSD as EURUSD.m
   mode: paper               # paper | live  (live also needs live_enabled + env ack)
   live_enabled: false
   paper_starting_cash: 100000
