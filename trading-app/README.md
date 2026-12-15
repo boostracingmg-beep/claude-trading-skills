@@ -254,7 +254,7 @@ principal sozinho: -11%). Resultado passado não garante resultado futuro.
 Com corretora real (Alpaca) o app principal usa o saldo da conta da corretora, não a
 fatia; a Momentum e o BTC continuam no papel local.
 
-### Índices da B3 (disponível, desligado por padrão)
+### Índices da B3 (ligados a seu pedido)
 
 O app aceita ETFs de índice da B3: `BOVA11.SA` (Ibovespa), `SMAL11.SA` (small caps) e
 `DIVO11.SA` (dividendos). Os preços são convertidos de real para dólar com o `BRL=X`
@@ -266,8 +266,8 @@ industrial do FRED (as duas últimas param de atualizar em 2024–2025).
 Backtest 2008–2026 em dólar: com a B3, o app principal piorou (Sharpe 0,75 → 0,61,
 queda máxima -13,9% → -19,7%) e a carteira das 3 estratégias também (1,19 → 1,12).
 Em dólar, os ETFs renderam só 1% a 3% ao ano desde 2008, porque o real se
-desvalorizou. Por isso ficam fora da lista padrão; para testar, adicione-os em
-`universe` no `config.yaml`.
+desvalorizou. Mesmo assim estão na lista padrão porque você pediu; para desligar,
+tire as três linhas `.SA` de `universe` no `config.yaml`.
 
 ## Abrir com um clique
 
