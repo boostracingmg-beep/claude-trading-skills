@@ -19,32 +19,83 @@ import pandas as pd
 from autotrader.assets import LABELS_PT, asset_class
 
 CSS = """
-:root{--bg:#0b1220;--card:#121b2e;--line:#1f2a40;--text:#e6ecf5;--muted:#8a97ad;
---accent:#2dd4bf;--up:#22c55e;--down:#ef4444;--warn:#f59e0b}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);
-font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-bottom:72px}
-header{padding:20px 16px 8px}h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 10px}
-.sub{color:var(--muted);font-size:13px}.wrap{max-width:960px;margin:0 auto;padding:0 12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:12px 0}
-.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
-@media(min-width:720px){.grid{grid-template-columns:repeat(4,1fr)}}
-.kpi .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}.kpi .l{color:var(--muted);font-size:12px}
+:root{--bg:#070b14;--bg2:#0c1322;--card:#111a2c;--card2:#16223a;--line:#22304b;--text:#eef2f8;
+--muted:#8f9bb3;--accent:#34d3b4;--accent2:#6aa8ff;--gold:#f6c25b;--up:#2ecc71;--down:#ff5d5d;
+--warn:#f5a524;--shadow:0 10px 30px rgba(0,0,0,.35);--r:18px}
+@media(prefers-color-scheme:light){:root{--bg:#f4f6fb;--bg2:#eef2f9;--card:#fff;--card2:#f7f9fd;
+--line:#e3e8f2;--text:#131a2a;--muted:#64708a;--shadow:0 8px 24px rgba(20,35,70,.08)}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(1200px 600px at 10% -10%,rgba(52,211,180,.10),transparent),
+radial-gradient(900px 500px at 110% 0,rgba(106,168,255,.10),transparent),var(--bg);color:var(--text);
+font:15px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-bottom:84px;min-height:100vh}
+a{color:inherit}.wrap{max-width:1120px;margin:0 auto;padding:0 16px}
+.topbar{position:sticky;top:0;z-index:20;backdrop-filter:blur(12px);background:color-mix(in srgb,var(--bg) 82%,transparent);
+border-bottom:1px solid var(--line)}.topbar .wrap{display:flex;align-items:center;gap:12px;height:60px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;letter-spacing:.2px;text-decoration:none}
+.logo{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--accent2));
+display:grid;place-items:center;color:#06131a;font-weight:800;font-size:15px}
+.topnav{display:none;gap:4px;margin-left:18px}.topnav a{padding:8px 12px;border-radius:10px;color:var(--muted);text-decoration:none;font-size:14px}
+.topnav a:hover{background:var(--card);color:var(--text)}@media(min-width:900px){.topnav{display:flex}}
+.spacer{flex:1}.badge{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font-size:12.5px;font-weight:600;
+background:var(--card2);border:1px solid var(--line);color:var(--muted)}.badge.sim{color:var(--accent);border-color:rgba(52,211,180,.35)}
+.badge.real{color:var(--down);border-color:rgba(255,93,93,.45)}.dot{width:8px;height:8px;border-radius:50%;background:var(--up);box-shadow:0 0 0 4px rgba(46,204,113,.18)}
+.dot.off{background:var(--down);box-shadow:0 0 0 4px rgba(255,93,93,.18)}
+header.page{padding:22px 0 6px}h1{font-size:24px;margin:0 0 2px;letter-spacing:-.3px}
+h2{font-size:17px;margin:0 0 4px;letter-spacing:-.2px}h3{font-size:15px;margin:0}
+.sub{color:var(--muted);font-size:13.5px}.lead{color:var(--muted);margin:0 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px;margin:14px 0;box-shadow:var(--shadow)}
+.section-title{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:28px 0 8px}
+.hero{background:linear-gradient(135deg,rgba(52,211,180,.16),rgba(106,168,255,.10) 60%,transparent),var(--card);padding:22px}
+.hero .big{font-size:38px;font-weight:750;letter-spacing:-1px;font-variant-numeric:tabular-nums;line-height:1.1}
+.hero .row{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;margin-top:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:13px;font-weight:600;background:var(--card2)}
+.chip.up{color:var(--up);background:rgba(46,204,113,.12)}.chip.down{color:var(--down);background:rgba(255,93,93,.12)}
+.tiles{display:grid;gap:12px;margin-top:16px}@media(min-width:760px){.tiles{grid-template-columns:repeat(3,1fr)}}
+.tile{position:relative;background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:14px 14px 10px;text-decoration:none;
+transition:transform .15s,border-color .15s;overflow:hidden}.tile:hover{transform:translateY(-2px);border-color:var(--accent)}
+.tile:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c,var(--accent))}
+.tile .name{font-weight:650}.tile .val{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:4px}
+.tile .desc{color:var(--muted);font-size:12.5px;margin-top:2px;min-height:34px}.tile svg{margin-top:6px;height:42px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}@media(min-width:760px){.grid{grid-template-columns:repeat(4,1fr)}}
+.kpi{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px}
+.kpi .v{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}.kpi .l{color:var(--muted);font-size:12.5px}
 .up{color:var(--up)}.down{color:var(--down)}.warn{color:var(--warn)}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
-th,td{text-align:left;white-space:nowrap;padding:8px 6px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}
-.scroll{overflow-x:auto}.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;
-background:#1b2a44;color:var(--muted)}.pill.ok{background:#0f3b2e;color:var(--up)}.pill.bad{background:#3b1616;color:var(--down)}
-.banner{border-color:#5a3d0a;background:#20180a;color:#fcd38d}
-button.kill{width:100%;padding:14px;border:0;border-radius:12px;background:var(--down);color:#fff;font-size:16px;font-weight:600}
-button.release{width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;background:transparent;color:var(--text)}
-nav{position:fixed;bottom:0;left:0;right:0;background:#0e1626;border-top:1px solid var(--line);display:flex}
-nav a{flex:1;text-align:center;padding:12px 4px;color:var(--muted);text-decoration:none;font-size:12px}
-nav a:hover{color:var(--accent)}svg{width:100%;height:auto;display:block}
-.actions{display:grid;gap:10px}@media(min-width:720px){.actions{grid-template-columns:repeat(3,1fr)}}
-button.action{width:100%;padding:14px;border:0;border-radius:12px;background:var(--accent);color:#04201c;
-font-size:15px;font-weight:600;cursor:pointer}button.action:disabled{opacity:.45;cursor:wait}
-a.link{color:var(--accent)}form{margin:0}
-td.wrap{white-space:normal;min-width:200px}ul.warns{margin:0;padding-left:18px;color:#fcd38d}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13.5px}
+th,td{text-align:left;white-space:nowrap;padding:10px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:500;font-size:12.5px;text-transform:uppercase;letter-spacing:.4px}
+tbody tr:hover{background:var(--card2)}.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.pill{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;background:var(--card2);color:var(--muted)}
+.pill.ok{background:rgba(46,204,113,.14);color:var(--up)}.pill.bad{background:rgba(255,93,93,.14);color:var(--down)}
+.banner{border-color:rgba(245,165,36,.45);background:linear-gradient(0deg,rgba(245,165,36,.10),rgba(245,165,36,.10)),var(--card);color:var(--text)}
+.actions{display:grid;gap:12px}@media(min-width:760px){.actions{grid-template-columns:repeat(2,1fr)}}
+.actions.three{grid-template-columns:1fr}@media(min-width:760px){.actions.three{grid-template-columns:repeat(3,1fr)}}
+button{font:inherit;cursor:pointer}
+button.action{width:100%;padding:15px 16px;border:0;border-radius:14px;background:linear-gradient(135deg,var(--accent),#2bb89c);
+color:#05211b;font-size:15.5px;font-weight:700;box-shadow:0 6px 18px rgba(52,211,180,.25);text-align:left}
+button.action small{display:block;font-weight:500;opacity:.8;font-size:12.5px;margin-top:2px}
+button.ghost{width:100%;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--card2);color:var(--text);
+font-weight:650;text-align:left}button.ghost small{display:block;font-weight:400;color:var(--muted);font-size:12.5px;margin-top:2px}
+button.ghost:hover{border-color:var(--accent)}button:disabled{opacity:.5;cursor:wait}
+button.kill{width:100%;padding:16px;border:0;border-radius:14px;background:linear-gradient(135deg,#ff5d5d,#d93a3a);color:#fff;
+font-size:16px;font-weight:700;box-shadow:0 6px 18px rgba(255,93,93,.25)}
+button.release{width:100%;padding:14px;border:1px solid var(--line);border-radius:14px;background:transparent;color:var(--text);font-weight:600}
+a.link{color:var(--accent);text-decoration:none;font-weight:600}a.link:hover{text-decoration:underline}form{margin:0}
+details.more{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin:12px 0;box-shadow:var(--shadow)}
+details.more>summary{list-style:none;cursor:pointer;padding:16px 18px;font-weight:650;display:flex;justify-content:space-between;align-items:center}
+details.more>summary::-webkit-details-marker{display:none}details.more>summary:after{content:"+";color:var(--muted);font-size:20px}
+details.more[open]>summary:after{content:"–"}details.more>.in{padding:0 18px 16px}details.more .card{box-shadow:none;margin:10px 0}
+.welcome{border-color:rgba(106,168,255,.45);background:linear-gradient(135deg,rgba(106,168,255,.14),transparent),var(--card)}
+.steps{display:grid;gap:10px;margin:12px 0}@media(min-width:760px){.steps{grid-template-columns:repeat(3,1fr)}}
+.step{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px}.step b{display:block;margin-bottom:2px}
+.step .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--accent2);color:#06131a;font-weight:800;font-size:13px;margin-bottom:6px}
+.status{display:flex;gap:10px;align-items:center;font-size:14px}
+nav.bottom{position:fixed;bottom:0;left:0;right:0;z-index:20;background:color-mix(in srgb,var(--bg2) 92%,transparent);backdrop-filter:blur(12px);
+border-top:1px solid var(--line);display:flex}@media(min-width:900px){nav.bottom{display:none}body{padding-bottom:30px}}
+nav.bottom a{flex:1;text-align:center;padding:9px 2px 11px;color:var(--muted);text-decoration:none;font-size:11.5px}
+nav.bottom a span{display:block;font-size:19px;line-height:1.2}nav.bottom a:hover{color:var(--accent)}
+svg{width:100%;height:auto;display:block}td.wrap{white-space:normal;min-width:220px}
+ul.warns{margin:0;padding-left:18px;color:var(--warn)}footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px 16px}
+.toast{padding:12px 14px;border-radius:12px;background:var(--card2);border:1px solid var(--line);margin-top:12px}
 """
 
 
@@ -100,20 +151,66 @@ def svg_lines(series: dict[str, pd.Series], height: int = 220, width: int = 900)
     )
 
 
-def _page(title: str, subtitle: str, body: str, nav: bool = True) -> str:
-    navbar = (
-        "<nav><a href='#painel'>Painel</a><a href='/chart'>Gráficos</a><a href='#posicoes'>Posições</a>"
-        "<a href='#sinais'>Sinais</a><a href='#historico'>Histórico</a></nav>"
+NAV = [
+    ("#inicio", "🏠", "Início"),
+    ("#estrategias", "🧭", "Estratégias"),
+    ("/chart", "📊", "Gráficos"),
+    ("#relatorios", "📑", "Relatórios"),
+    ("#seguranca", "🛡️", "Segurança"),
+]
+DISCLAIMER = (
+    "Simulação educacional. Resultados passados não garantem resultados futuros. "
+    "Não é recomendação de investimento."
+)
+
+
+def _page(title: str, subtitle: str, body: str, nav: bool = True, badge: str = "") -> str:
+    topnav = "".join(f"<a href='{h}'>{t}</a>" for h, _, t in NAV) if nav else ""
+    bottom = (
+        "<nav class='bottom'>"
+        + "".join(f"<a href='{h}'><span>{i}</span>{t}</a>" for h, i, t in NAV)
+        + "</nav>"
         if nav
         else ""
     )
     return (
         "<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<meta name='theme-color' content='#070b14'>"
         f"<title>{_esc(title)}</title><style>{CSS}</style></head><body>"
-        f"<header class='wrap'><h1>{_esc(title)}</h1><div class='sub'>{_esc(subtitle)}</div></header>"
-        f"<main class='wrap'>{body}</main>{navbar}</body></html>"
+        "<div class='topbar'><div class='wrap'><a class='brand' href='/'><span class='logo'>A</span>"
+        f"Autotrader</a><div class='topnav'>{topnav}</div><div class='spacer'></div>{badge}</div></div>"
+        f"<main class='wrap'><header class='page'><h1>{_esc(title)}</h1>"
+        f"<div class='sub'>{_esc(subtitle)}</div></header>{body}</main>"
+        f"<footer>{DISCLAIMER}</footer>{bottom}</body></html>"
     )
+
+
+def sparkline(s: pd.Series | None, color: str = "var(--accent)", height: int = 42) -> str:
+    """Tiny line for the strategy tiles (no axes)."""
+    if s is None:
+        return ""
+    s = s.dropna()
+    if len(s) < 2:
+        return ""
+    s = s.iloc[:: max(len(s) // 120, 1)]
+    lo, hi = float(s.min()), float(s.max())
+    span = (hi - lo) or 1.0
+    w = 300
+    pts = " ".join(
+        f"{w * k / (len(s) - 1):.1f},{2 + (height - 4) * (1 - (float(v) - lo) / span):.1f}"
+        for k, v in enumerate(s.to_numpy())
+    )
+    return (
+        f"<svg viewBox='0 0 {w} {height}' preserveAspectRatio='none' aria-hidden='true'>"
+        f"<polyline fill='none' stroke='{color}' stroke-width='2' points='{pts}'/></svg>"
+    )
+
+
+def mode_badge(label: str) -> str:
+    real = "REAL" in (label or "").upper() and "PAPER" not in (label or "").upper()
+    cls, txt = ("real", "Conta real") if real else ("sim", "Simulação")
+    return f"<span class='badge {cls}'><span class='dot'></span>{txt}</span>"
 
 
 def _kpis(items: list[tuple[str, object, str, bool]]) -> str:
@@ -305,63 +402,142 @@ def _positions_section(status: dict) -> str:
     return out + "</section>"
 
 
-def dashboard_html(status: dict, extra_top: str = "") -> str:
-    acct = status.get("account", {})
-    halted = status.get("halted")
-    body = ""
-    if status.get("mode_label"):
-        body += f"<div class='card'><span class='pill ok'>{_esc(status['mode_label'])}</span> "
-        body += f"<span class='sub'>Atualizado {_esc(status.get('generated'))}</span></div>"
-    body += extra_top
-    if halted:
-        body += f"<div class='card banner'><b>Operações paradas:</b> {_esc(halted)}</div>"
-    body += (
-        "<section id='painel' class='card'><h2>Conta</h2>"
-        + _kpis(
-            [
-                ("Patrimônio", acct.get("equity"), "", False),
-                ("Caixa", acct.get("cash"), "", False),
-                ("P&L realizado", status.get("realized_pnl"), "", True),
-                ("Posições abertas", status.get("open_count"), "", False),
-            ]
-        )
-        + "</section>"
+WELCOME_JS = (
+    "(function(){var w=document.getElementById('welcome');if(!w)return;"
+    "if(localStorage.getItem('at_welcome')==='1'){w.style.display='none';}"
+    "var b=document.getElementById('welcome-ok');if(b)b.onclick=function(){"
+    "localStorage.setItem('at_welcome','1');w.style.display='none';};})();"
+)
+
+
+def welcome_html() -> str:
+    """First-use card; dismissed for good in this browser."""
+    steps = [
+        (
+            "O app trabalha sozinho",
+            "Todo dia ele analisa o mercado, abre e fecha operações nas três estratégias.",
+        ),
+        (
+            "Você acompanha aqui",
+            "O valor no topo é o seu capital somado. Toque numa estratégia para ver os detalhes.",
+        ),
+        (
+            "Segurança em um toque",
+            "O botão vermelho em Segurança zera tudo e bloqueia novas operações.",
+        ),
+    ]
+    cells = "".join(
+        f"<div class='step'><span class='n'>{k}</span><b>{_esc(t)}</b>"
+        f"<span class='sub'>{_esc(d)}</span></div>"
+        for k, (t, d) in enumerate(steps, 1)
     )
-    eq = status.get("equity_series")
-    if eq is not None and len(eq) > 1:
-        body += (
-            "<section class='card'><h2>Curva de capital</h2>"
-            + svg_lines({"Patrimônio": eq})
-            + "</section>"
-        )
-    body += "<section class='card'><h2>Segurança</h2>"
+    return (
+        "<section id='welcome' class='card welcome'><h2>Bem-vindo ao Autotrader 👋</h2>"
+        "<p class='lead'>Começa em modo simulação, com dinheiro fictício. Nada é enviado para "
+        f"uma corretora real sem você ligar isso no config.</p><div class='steps'>{cells}</div>"
+        "<button id='welcome-ok' type='button' class='ghost' style='width:auto'>Entendi</button>"
+        f"</section><script>{WELCOME_JS}</script>"
+    )
+
+
+def default_hero(status: dict) -> str:
+    acct = status.get("account", {})
+    eq = acct.get("equity")
+    big = "—" if eq is None else f"{eq:,.2f}"
+    return (
+        "<section class='card hero'><div class='sub'>Seu capital</div>"
+        f"<div class='big'>{big}</div><div class='row'><span class='sub'>Caixa "
+        f"{_fmt(acct.get('cash'))}</span><span class='sub'>Resultado realizado "
+        f"<b class='{_cls(status.get('realized_pnl'))}'>{_fmt(status.get('realized_pnl'), signed=True)}"
+        f"</b></span><span class='sub'>{_esc(status.get('open_count', 0))} posição(ões) aberta(s)"
+        f"</span></div>{sparkline(status.get('equity_series'))}</section>"
+    )
+
+
+def _more(title: str, inner: str, anchor: str = "", open_: bool = False) -> str:
+    aid = f" id='{anchor}'" if anchor else ""
+    op = " open" if open_ else ""
+    return f"<details class='more'{aid}{op}><summary>{title}</summary><div class='in'>{inner}</div></details>"
+
+
+def safety_html(status: dict) -> str:
+    out = "<section id='seguranca' class='card'><h2>🛡️ Segurança</h2>"
     if status.get("interactive"):
         if status.get("kill_switch"):
-            body += (
-                "<p class='warn'>Kill switch LIGADO: nenhuma operação nova.</p>"
-                "<form method='post' action='/release'><button class='release'>Desligar kill switch"
-                "</button></form>"
+            out += (
+                "<p class='warn'><b>Botão de emergência LIGADO:</b> nenhuma operação nova até você "
+                "liberar.</p><form method='post' action='/release'><button class='release'>"
+                "Voltar a operar</button></form>"
             )
         else:
-            body += (
-                "<form method='post' action='/kill' onsubmit=\"return confirm('Parar tudo e zerar "
-                "posições?')\"><button class='kill'>KILL SWITCH: parar e zerar</button></form>"
+            out += (
+                "<form method='post' action='/kill' onsubmit=\"return confirm('Parar tudo e "
+                "zerar todas as posições agora?')\"><button class='kill'>⏻ Parar tudo agora"
+                "<small style='display:block;font-weight:500;font-size:12.5px;opacity:.9'>"
+                "Botão de emergência: zera as posições das 3 estratégias e bloqueia novas "
+                "operações</small></button></form>"
             )
     else:
-        body += (
-            f"<p>Kill switch: <b>{'LIGADO' if status.get('kill_switch') else 'desligado'}</b></p>"
+        out += (
+            "<p>Botão de emergência: "
+            f"<b>{'LIGADO' if status.get('kill_switch') else 'desligado'}</b></p>"
         )
-    breaker = status.get("breaker") or "ok"
-    body += f"<p class='sub'>Circuit breaker: {_esc(breaker)}</p></section>"
-    body += _positions_section(status)
+    breaker = status.get("breaker")
+    out += (
+        "<div class='status' style='margin-top:12px'><span class='dot"
+        + (" off" if breaker else "")
+        + "'></span><span><b>Trava de perdas:</b> "
+        + (_esc(breaker) if breaker else "ok, dentro dos limites")
+        + "</span></div><p class='sub'>A trava para de abrir operações sozinha se as perdas "
+        "do dia ou a queda desde o pico passarem dos limites do config.</p></section>"
+    )
+    return out
+
+
+def dashboard_html(
+    status: dict,
+    extra_top: str = "",
+    *,
+    hero: str = "",
+    strategies: str = "",
+    actions: str = "",
+    reports: str = "",
+    more: str = "",
+) -> str:
+    """Product dashboard: capital first, three strategies, simple actions, advanced folded."""
+    halted = status.get("halted")
+    interactive = bool(status.get("interactive"))
+    body = welcome_html() if interactive else ""
+    if halted:
+        body += (
+            "<div class='card banner'><b>⚠️ Operações paradas:</b> "
+            f"{_esc(halted)}. Veja em Segurança.</div>"
+        )
+    body += f"<div id='inicio'>{hero or default_hero(status)}</div>"
+    body += actions + extra_top
     body += (
-        "<section id='sinais' class='card'><h2>Últimos sinais</h2>"
+        "<div id='estrategias' class='section-title'><h2>Estratégias</h2>"
+        "<span class='sub'>toque para abrir</span></div>"
+        + strategies
+        + _more("📋 App principal: posições abertas", _positions_section(status), "est-app", True)
+    )
+    if reports:
+        body += f"<div id='relatorios'>{reports}</div>"
+    else:
+        body += "<div id='relatorios'></div>"
+    body += safety_html(status)
+    eq = status.get("equity_series")
+    if eq is not None and len(eq) > 1:
+        more = _more("📈 Curva de capital do app principal", svg_lines({"Patrimônio": eq})) + more
+    more += _more(
+        "🔔 Últimos sinais do app principal",
+        "<section id='sinais'>"
         + _table(
             status.get("signals", []),
             [
                 ("symbol", "Ativo"),
                 ("date", "Data"),
-                ("score", "Score"),
+                ("score", "Nota"),
                 ("conf", "Confl."),
                 ("signal", "Sinal"),
                 ("entry", "Entrada"),
@@ -369,12 +545,13 @@ def dashboard_html(status: dict, extra_top: str = "") -> str:
                 ("target", "Alvo"),
                 ("why", "Motivo"),
             ],
-            "Sem sinais ainda. Rode `python -m autotrader run`.",
+            "Sem sinais ainda. Toque em “Analisar mercado agora”.",
         )
-        + "</section>"
+        + "</section>",
     )
-    body += (
-        "<section id='historico' class='card'><h2>Operações encerradas</h2>"
+    more += _more(
+        "✅ Operações encerradas",
+        "<section id='historico'>"
         + _table(
             status.get("trades", []),
             [
@@ -383,23 +560,40 @@ def dashboard_html(status: dict, extra_top: str = "") -> str:
                 ("exit_date", "Saída"),
                 ("exit_price", "Preço"),
                 ("reason", "Motivo"),
-                ("pnl", "P&L $"),
+                ("pnl", "Resultado $"),
                 ("r_multiple", "R"),
             ],
             "Nenhuma operação encerrada.",
         )
-        + "</section>"
+        + "</section>",
     )
-    body += (
-        "<section class='card'><h2>Eventos</h2>"
-        + _table(
+    more += _more(
+        "🧾 Registro de eventos",
+        _table(
             status.get("events", []),
             [("ts", "Quando"), ("level", "Nível"), ("message", "Mensagem")],
             "Sem eventos.",
-        )
-        + "</section>"
+        ),
     )
-    return _page("Autotrader", "Ações EUA, cripto e forex · ciclo automático de trade", body)
+    body += "<div class='section-title'><h2>Detalhes</h2><span class='sub'>para quem quer ver tudo</span></div>"
+    body += more
+    if status.get("generated"):
+        body += (
+            f"<p class='sub' style='text-align:center'>Atualizado {_esc(status['generated'])}</p>"
+        )
+    return _page(
+        "Autotrader",
+        "Seu robô de investimentos: ações, ETFs, B3 e cripto",
+        body,
+        badge=mode_badge(status.get("mode_label", "")),
+    )
+
+
+def equity_series(journal) -> pd.Series | None:
+    rows = journal.rows("equity", 2000)
+    if not rows:
+        return None
+    return pd.Series({pd.Timestamp(r["ts"][:10]): r["equity"] for r in rows}).sort_index()
 
 
 def collect_status(journal, guard, broker, mode_label: str) -> dict:
@@ -431,10 +625,7 @@ def collect_status(journal, guard, broker, mode_label: str) -> dict:
                 "why": "; ".join(p.get("reasons", [])[:2]),
             }
         )
-    eq_rows = journal.rows("equity", 2000)
-    eq = None
-    if eq_rows:
-        eq = pd.Series({pd.Timestamp(r["ts"][:10]): r["equity"] for r in eq_rows}).sort_index()
+    eq = equity_series(journal)
     return {
         "generated": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "mode_label": mode_label,

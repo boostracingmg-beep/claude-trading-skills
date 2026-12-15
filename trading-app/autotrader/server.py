@@ -65,6 +65,11 @@ def market_summary(rows) -> str:
     return "<p class='sub'>" + " · ".join(items) + "</p>"
 
 
+def _br(v: float, dec: int = 2) -> str:
+    """Brazilian number format: 120.000,00."""
+    return f"{v:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def _px(v) -> str:
     return "—" if v is None else f"{v:,.2f}"
 
@@ -217,45 +222,89 @@ class App:
                 traceback.print_exc()
                 self.engine.journal.event(f"{name} error: {exc}", "warning")
 
-    def capital_card(self) -> str:
-        """One capital, three slices: total equity of the three strategies."""
-        al = self.cfg.allocation
-        if not al.enabled:
-            return ""
-        rows = []
+    def _series(self, eng):
+        from autotrader.report import equity_series
+
         try:
-            acct = self.engine.broker.get_account()
-            rows.append(("App principal", al.app, acct.equity))
-        except Exception:  # broker offline: show the rest
-            rows.append(("App principal", al.app, None))
-        for label, w, st in (
-            ("Carteira Momentum", al.momentum, getattr(self, "_last_momentum", None)),
-            ("Rompimento BTC", al.crypto_breakout, getattr(self, "_last_crypto", None)),
-        ):
-            rows.append((label, w, st["equity"] if st else None))
-        known = [e for _, _, e in rows if e is not None]
-        total = sum(known)
-        ret = 100 * (total / al.total_capital - 1) if len(known) == len(rows) else None
-        cls = "up" if (ret or 0) > 0 else ("down" if (ret or 0) < 0 else "")
-        out = "<section class='card'><h2>Capital único: 3 estratégias</h2>"
-        out += f"<p>Total <b>{total:,.2f}</b> de {al.total_capital:,.0f}"
-        if ret is not None:
-            out += f" · <span class='{cls}'>{ret:+.2f}%</span>"
-        out += "</p><div class='scroll'><table><thead><tr><th>Fatia</th><th>Peso</th>"
-        out += "<th>Início</th><th>Agora</th><th>Resultado</th></tr></thead><tbody>"
-        for label, w, eq in rows:
-            start = al.total_capital * w
-            res = "—" if eq is None else f"{100 * (eq / start - 1):+.2f}%" if start else "—"
-            out += (
-                f"<tr><td>{label}</td><td>{w:.0%}</td><td>{start:,.0f}</td>"
-                f"<td>{_px(eq)}</td><td>{res}</td></tr>"
+            return equity_series(eng.journal) if eng is not None else None
+        except Exception:
+            return None
+
+    def hero_html(self, status: dict) -> str:
+        """Top card: one capital, three strategy tiles in plain language."""
+        from autotrader.report import sparkline
+
+        al = self.cfg.allocation
+        app_eq = (status.get("account") or {}).get("equity")
+        mom = getattr(self, "_last_momentum", None)
+        cry = getattr(self, "_last_crypto", None)
+        tiles = [
+            (
+                "App principal",
+                "Ações, ETFs e B3 escolhidos por fundamentos + gráfico",
+                al.app if al.enabled else 1.0,
+                app_eq,
+                status.get("equity_series"),
+                "#est-app",
+                "var(--accent)",
             )
-        out += (
-            "</tbody></table></div><p class='sub'>Cada estratégia opera só a sua fatia, com os "
-            "próprios limites de risco e sem alavancagem; juntas nunca passam do capital total. "
-            "O kill switch para as três.</p></section>"
+        ]
+        if self.momentum is not None:
+            tiles.append(
+                (
+                    "Carteira Momentum",
+                    "As ações mais fortes do ano, trocadas uma vez por mês",
+                    al.momentum,
+                    mom["equity"] if mom else None,
+                    self._series(self.momentum),
+                    "#est-momentum",
+                    "var(--accent2)",
+                )
+            )
+        if self.crypto is not None:
+            tiles.append(
+                (
+                    "Rompimento BTC",
+                    "Bitcoin: compra ou vende quando rompe a faixa de 24 dias",
+                    al.crypto_breakout,
+                    cry["equity"] if cry else None,
+                    self._series(self.crypto),
+                    "#est-cripto",
+                    "var(--gold)",
+                )
+            )
+        known = [t[3] for t in tiles if t[3] is not None]
+        total = sum(known)
+        base = al.total_capital if al.enabled else (self.cfg.paper_starting_cash or total)
+        ret = 100 * (total / base - 1) if known and len(known) == len(tiles) and base else None
+        chip = ""
+        if ret is not None:
+            c = "up" if ret > 0 else ("down" if ret < 0 else "")
+            arrow = "▲" if ret > 0 else ("▼" if ret < 0 else "•")
+            sign = "+" if ret > 0 else ""
+            chip = f"<span class='chip {c}'>{arrow} {sign}{_br(ret)}%</span>"
+        out = (
+            "<section class='card hero'><div class='sub'>Seu capital"
+            + (" · Capital único dividido em 3 estratégias" if al.enabled else "")
+            + f"</div><div class='big'>{_br(total)}</div><div class='row'>{chip}"
+            f"<span class='sub'>começou com {_br(base, 0)}</span>"
+            f"<span class='sub'>{status.get('open_count', 0)} posição(ões) no app principal</span>"
+            "</div><div class='tiles'>"
         )
-        return out
+        for name, desc, w, eq, ser, href, color in tiles:
+            start = base * w
+            pct = ""
+            if eq is not None and start:
+                r = 100 * (eq / start - 1)
+                c = "up" if r > 0 else ("down" if r < 0 else "")
+                pct = f" <span class='{c}' style='font-size:14px'>{'+' if r > 0 else ''}{_br(r)}%</span>"
+            val = "—" if eq is None else _br(eq)
+            out += (
+                f"<a class='tile' href='{href}' style='--c:{color}'><div class='name'>{name}"
+                f" <span class='sub'>· {w:.0%}</span></div><div class='val'>{val}{pct}</div>"
+                f"<div class='desc'>{desc}</div>{sparkline(ser, color)}</a>"
+            )
+        return out + "</div></section>"
 
     def crypto_card(self) -> str:
         if self.crypto is None:
@@ -272,18 +321,18 @@ class App:
                 return ""
         cc = self.cfg.crypto_breakout
         cls = "up" if st["return_pct"] > 0 else ("down" if st["return_pct"] < 0 else "")
-        out = "<section class='card'><h2>Cripto rompimento 24 dias (papel, compra e venda)</h2>"
+        out = "<details class='more' id='est-cripto'><summary>₿ Cripto rompimento 24 dias (compra e venda)</summary><div class='in'>"
         out += (
             f"<p>Patrimônio <b>{st['equity']:,.2f}</b> de {st['capital']:,.0f} · "
             f"<span class='{cls}'>{st['return_pct']:+.2f}%</span> · "
             f"{st['closed_trades']} operação(ões) fechada(s)</p>"
         )
         if st["breaker"]:
-            out += f"<p class='warn'>Circuit breaker: {html.escape(st['breaker'])} (só fecha)</p>"
+            out += f"<p class='warn'>Trava de perdas: {html.escape(st['breaker'])} (só fecha)</p>"
         if st["positions"]:
             out += "<div class='scroll'><table><thead><tr><th>Ativo</th><th>Lado</th>"
             out += "<th>Entrada</th><th>Preço</th><th>Stop</th><th>Alvo</th><th>Dias</th>"
-            out += "<th>P/L $</th><th>P/L %</th></tr></thead><tbody>"
+            out += "<th>Resultado $</th><th>%</th></tr></thead><tbody>"
             for p in st["positions"]:
                 c = "up" if p["pnl"] > 0 else ("down" if p["pnl"] < 0 else "")
                 pill = (
@@ -307,7 +356,7 @@ class App:
             f"{cc.trend_sma} dias em alta; vende quando perde a mínima com a tendência em baixa. "
             f"Stop {cc.stop_atr:g} ATR, alvo {cc.target_r:g}× o risco, sai em até "
             f"{cc.max_hold_days} dias. Risco {cc.risk_pct:g}% por operação, sem alavancagem. "
-            "Vendas pelo gráfico só neste modo (sua escolha).</p></section>"
+            "Vendas pelo gráfico só neste modo (sua escolha).</p></div></details>"
         )
         return out
 
@@ -325,17 +374,19 @@ class App:
             if st is None:
                 return ""
         cls = "up" if st["return_pct"] > 0 else ("down" if st["return_pct"] < 0 else "")
-        out = "<section class='card'><h2>Carteira Momentum (papel, separada)</h2>"
+        out = "<details class='more' id='est-momentum'><summary>🚀 Carteira Momentum</summary><div class='in'>"
         out += (
             f"<p>Patrimônio <b>{st['equity']:,.2f}</b> de {st['capital']:,.0f} · "
             f"<span class='{cls}'>{st['return_pct']:+.2f}%</span> · caixa {st['cash']:,.2f}</p>"
         )
         if st["breaker"]:
-            out += f"<p class='warn'>Circuit breaker: {html.escape(st['breaker'])} (só vende)</p>"
+            out += f"<p class='warn'>Trava de perdas: {html.escape(st['breaker'])} (só vende)</p>"
         rows = sorted(st["positions"], key=lambda p: -p["weight"])
         if rows:
             out += "<div class='scroll'><table><thead><tr><th>Ativo</th><th>Peso</th>"
-            out += "<th>Entrada</th><th>Preço</th><th>P/L $</th><th>P/L %</th></tr></thead><tbody>"
+            out += (
+                "<th>Entrada</th><th>Preço</th><th>Resultado $</th><th>%</th></tr></thead><tbody>"
+            )
             for p in rows:
                 c = "up" if p["pnl"] > 0 else ("down" if p["pnl"] < 0 else "")
                 out += (
@@ -360,7 +411,7 @@ class App:
                 if mc.use_fundamentals
                 else "Sem filtro de fundamentos (sua escolha)."
             )
-            + "</p></section>"
+            + "</p></div></details>"
         )
         return out
 
@@ -591,58 +642,94 @@ class App:
         return self.engine.provider.quote(symbol)
 
     # ------------------------------------------------------------------ html
-    def _form(self, action: str, label: str, cls: str = "action", confirm: str = "") -> str:
+    def _form(
+        self, action: str, label: str, cls: str = "action", confirm: str = "", desc: str = ""
+    ) -> str:
         onsubmit = f" onsubmit=\"return confirm('{confirm}')\"" if confirm else ""
         disabled = " disabled" if self.job["state"] == "running" else ""
+        small = f"<small>{html.escape(desc)}</small>" if desc else ""
         return (
             f"<form method='post' action='{action}'{onsubmit}>"
             f"<input type='hidden' name='token' value='{self.token}'>"
-            f"<button class='{cls}'{disabled}>{html.escape(label)}</button></form>"
+            f"<button class='{cls}'{disabled}>{html.escape(label)}{small}</button></form>"
         )
 
-    def actions_html(self) -> str:
+    def job_html(self) -> str:
         job = self.job
-        out = "<section class='card'><h2>Ações</h2><div class='actions'>"
-        out += self._form("/action/scan", "🔍 " + JOB_LABELS["scan"])
+        if job["state"] == "running":
+            return (
+                f"<div class='toast warn'>⏳ {html.escape(JOB_LABELS.get(job['name'], job['name']))}"
+                f" em andamento (desde {job['started']}). A página atualiza sozinha.</div>"
+            )
+        if job["message"]:
+            cls = "down" if job["state"] == "error" else "up"
+            return f"<div class='toast {cls}'>{html.escape(job['message'])}</div>"
+        return ""
+
+    def actions_html(self) -> str:
+        out = "<section class='card'><h2>O que você quer fazer?</h2>"
+        out += f"<p class='sub' style='margin:0 0 12px'>{html.escape(self.schedule_text())}</p>"
+        out += "<div class='actions'>"
+        out += self._form(
+            "/action/scan",
+            "🔍 " + JOB_LABELS["scan"],
+            desc="Só olha o mercado e mostra oportunidades. Não compra nem vende.",
+        )
         out += self._form(
             "/action/run",
             "▶ " + JOB_LABELS["run"],
+            cls="ghost",
             confirm="Executar o ciclo: vender o que bateu stop/alvo e comprar novos sinais?",
+            desc="Faz agora o que o app faz sozinho: fecha o que bateu stop/alvo e abre novos sinais.",
         )
-        out += self._form("/action/backtest", "📈 " + JOB_LABELS["backtest"])
-        out += self._form("/action/compare", "🏆 " + JOB_LABELS["compare"])
-        out += self._form("/action/quant", "📐 " + JOB_LABELS["quant"])
         out += "</div>"
         out += (
-            "<p><a class='link' href='/chart'>📊 Ver gráficos ao vivo com os indicadores →</a></p>"
+            "<p style='margin:12px 0 0'><a class='link' href='/chart'>📊 Ver gráficos ao vivo com "
+            "os indicadores →</a></p>"
         )
-        out += f"<p class='sub'>{html.escape(self.schedule_text())}</p>"
-        if job["state"] == "running":
-            out += (
-                f"<p class='warn'>⏳ {html.escape(JOB_LABELS.get(job['name'], job['name']))} em "
-                f"andamento (desde {job['started']}). A página atualiza sozinha.</p>"
-            )
-        elif job["message"]:
-            cls = "down" if job["state"] == "error" else "up"
-            out += f"<p class='{cls}'>{html.escape(job['message'])}</p>"
-        if self.last_backtest:
-            out += (
-                f"<p><a class='link' href='/reports/{self.last_backtest.name}' target='_blank'>"
-                "Abrir último relatório de backtest →</a></p>"
-            )
-        if getattr(self, "last_quant", None):
-            out += (
-                f"<p><a class='link' href='/reports/{self.last_quant.name}' target='_blank'>"
-                "Abrir última análise quantitativa →</a></p>"
-            )
-        if self.last_compare:
-            out += (
-                f"<p><a class='link' href='/reports/{self.last_compare.name}' target='_blank'>"
-                "Abrir última comparação de estratégias →</a></p>"
-            )
-        out += "</section>"
+        out += self.job_html() + "</section>"
+        return out
+
+    def reports_html(self) -> str:
+        out = "<div class='section-title'><h2>Relatórios</h2><span class='sub'>como as estratégias "
+        out += "se saíram no passado</span></div><section class='card'><div class='actions three'>"
+        out += self._form(
+            "/action/backtest",
+            "📈 " + JOB_LABELS["backtest"],
+            cls="ghost",
+            desc="Simula o app principal nos últimos 15 anos.",
+        )
+        out += self._form(
+            "/action/compare",
+            "🏆 " + JOB_LABELS["compare"],
+            cls="ghost",
+            desc="Coloca o app contra outras estratégias conhecidas.",
+        )
+        out += self._form(
+            "/action/quant",
+            "📐 " + JOB_LABELS["quant"],
+            cls="ghost",
+            desc="Risco, quedas e cenários das 3 estratégias juntas.",
+        )
+        out += "</div>"
+        links = [
+            (self.last_backtest, "Último backtest"),
+            (getattr(self, "last_compare", None), "Última comparação"),
+            (getattr(self, "last_quant", None), "Última análise quantitativa"),
+        ]
+        shown = [
+            f"<a class='link' href='/reports/{p.name}' target='_blank'>{t} →</a>"
+            for p, t in links
+            if p
+        ]
+        if shown:
+            out += "<p style='margin:12px 0 0'>" + " · ".join(shown) + "</p>"
+        return out + "</section>" + self.backtest_card()
+
+    def scan_html(self) -> str:
+        out = ""
         if self.scan_rows:
-            out += "<section class='card'><h2>Análise de agora</h2>" + market_summary(
+            out += "<section class='card'><h2>🔍 Análise de agora</h2>" + market_summary(
                 self.scan_rows
             )
             out += "<div class='scroll'><table>"
@@ -692,7 +779,10 @@ class App:
         mom, cry = self.momentum_card(), self.crypto_card()  # fill the cached statuses first
         page = dashboard_html(
             status,
-            extra_top=self.actions_html() + self.capital_card() + mom + cry + self.backtest_card(),
+            hero=self.hero_html(status),
+            actions=self.actions_html() + self.scan_html(),
+            strategies=mom + cry,
+            reports=self.reports_html(),
         )
         page = page.replace(
             "</form>", f"<input type='hidden' name='token' value='{self.token}'></form>"

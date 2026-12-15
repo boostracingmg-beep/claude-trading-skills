@@ -87,5 +87,5 @@ def test_engine_cycle_paper_and_kill_switch(tmp_path):
 
     status = collect_status(journal, guard, broker, "SIMULAÇÃO")
     page = dashboard_html(status)
-    assert "Kill switch" in page and "Operações encerradas" in page
+    assert "Botão de emergência" in page and "Operações encerradas" in page
     assert date.fromisoformat(rep.as_of)
