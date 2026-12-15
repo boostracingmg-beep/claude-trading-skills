@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from autotrader.assets import CRYPTO, FOREX, asset_class
+from autotrader.assets import B3, CRYPTO, FOREX, asset_class
 
 FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}"
 TIMEOUT = 30
@@ -66,6 +66,15 @@ SERIES: dict[str, dict[str, str]] = {
         "growth": "NGDPRSAXDCNZQ",
         "unemployment": "LRHUTTTTNZQ156S",
     },
+}
+
+# Brazil (B3 index ETFs). Free FRED series: the policy-rate proxy is current; the
+# OECD CPI and industrial production series stop updating in 2024-2025, so the
+# score leans on rates and the real/dollar exchange rate (BRL=X, from prices).
+SERIES["BRL"] = {
+    "rate": "IRSTCI01BRM156N",  # overnight interbank rate (tracks the Selic)
+    "cpi": "BRACPIALLMINMEI",
+    "growth": "BRAPROINDMISMEI",  # industrial production
 }
 
 CURRENCY_WEIGHTS = {"rate": 0.35, "cpi": 0.25, "growth": 0.20, "labor": 0.20}
@@ -297,6 +306,21 @@ class MacroModel:
         s = sum(parts[k] * weights[k] for k in parts) / sum(weights.values())
         return MacroScore(round(s, 1), parts)
 
+    def b3_equity_score(self, as_of: date) -> MacroScore:
+        """Brazilian stocks like easing rates, cooling inflation and growth."""
+        p = self.components("BRL", as_of)
+        parts, weights = {}, {}
+        if "rate" in p:
+            parts["rates_easing"], weights["rates_easing"] = 100 - p["rate"], 0.50
+        if "cpi" in p:
+            parts["inflation_cooling"], weights["inflation_cooling"] = 100 - p["cpi"], 0.25
+        if "growth" in p:
+            parts["growth"], weights["growth"] = p["growth"], 0.25
+        if not parts:
+            return MacroScore(None)
+        s = sum(parts[k] * weights[k] for k in parts) / sum(weights.values())
+        return MacroScore(round(s, 1), parts)
+
     def score_for(self, symbol: str, as_of: date) -> MacroScore:
         self._roll()
         kind = asset_class(symbol)
@@ -307,6 +331,8 @@ class MacroModel:
                 self._memo[key] = self.pair_score(symbol, as_of)
             elif kind == CRYPTO:
                 self._memo[key] = self.crypto_score(as_of)
+            elif kind == B3:
+                self._memo[key] = self.b3_equity_score(as_of)
             else:
                 self._memo[key] = self.us_equity_score(as_of)
         return self._memo[key]

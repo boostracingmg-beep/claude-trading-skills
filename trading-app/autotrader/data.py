@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from autotrader.assets import B3, BRL_PAIR, asset_class
+
 REQUIRED = ["open", "high", "low", "close", "volume"]
 
 
@@ -116,7 +118,28 @@ class YahooProvider:
         )
         if raw is None or raw.empty:
             raise ValueError(f"Yahoo returned no data for {symbol}")
-        return normalize_ohlcv(raw)
+        df = normalize_ohlcv(raw)
+        if asset_class(symbol) == B3:
+            df = self._to_usd(df, start, end)
+        return df
+
+    def _brl(self, start: date | None = None, end: date | None = None) -> pd.Series:
+        """BRL per USD (daily close), for converting B3 prices to dollars."""
+        fx = self.history(BRL_PAIR, start, end or date.today())["close"]
+        return fx[fx > 0]
+
+    def _to_usd(self, df: pd.DataFrame, start=None, end=None) -> pd.DataFrame:
+        fx = self._brl(start - timedelta(days=10) if start else None, end)
+        rate = fx.reindex(df.index.union(fx.index)).ffill().reindex(df.index).bfill()
+        out = df.copy()
+        for col in ("open", "high", "low", "close"):
+            out[col] = df[col] / rate
+        return out
+
+    def _usd_now(self, symbol: str, price: float) -> float:
+        if asset_class(symbol) != B3:
+            return price
+        return price / self.quote(BRL_PAIR)["price"]
 
     FRESH_RETRY_MIN = 10  # when a new bar is due, re-check Yahoo at most every 10 min
 
@@ -198,7 +221,12 @@ class YahooProvider:
                 raise ValueError(f"Yahoo returned no {interval} data for {symbol}")
             df = raw.copy()
             df.index = pd.to_datetime(df.index, utc=True).tz_convert(None)
-            return normalize_ohlcv(df)
+            df = normalize_ohlcv(df)
+            if asset_class(symbol) == B3:  # convert at the current BRL rate
+                k = self._usd_now(symbol, 1.0)
+                for col in ("open", "high", "low", "close"):
+                    df[col] = df[col] * k
+            return df
 
         return self._cached(("intraday", symbol, interval), 60, load)
 
@@ -213,7 +241,10 @@ class YahooProvider:
                 raise ValueError(f"no quote for {symbol}")
             ts = pd.Timestamp(raw.index[-1])
             ts = ts.tz_convert("UTC") if ts.tzinfo else ts
-            return {"price": float(raw["Close"].iloc[-1]), "time": int(ts.timestamp())}
+            price = float(raw["Close"].iloc[-1])
+            if asset_class(symbol) == B3:
+                price = self._usd_now(symbol, price)
+            return {"price": price, "time": int(ts.timestamp())}
 
         return self._cached(("quote", symbol), 15, load)
 
@@ -227,6 +258,8 @@ class YahooProvider:
                 r = recent.copy()
                 r.index = pd.to_datetime([pd.Timestamp(t).date() for t in r.index])
                 r = normalize_ohlcv(r)
+                if asset_class(symbol) == B3:
+                    r = self._to_usd(r)
                 df = pd.concat([df[df.index < r.index[0]], r])
             return df
 

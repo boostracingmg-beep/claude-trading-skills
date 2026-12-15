@@ -16,6 +16,12 @@ universe:
   - EURUSD=X
   - GBPUSD=X
   - AUDUSD=X
+  # B3 (Brazil) index ETFs are supported (prices converted to USD, local paper
+  # only, Sao Paulo hours) but OFF by default: in the 2008-2026 backtest they made
+  # the main app and the shared portfolio slightly worse. To try them, add:
+  # - BOVA11.SA   # Ibovespa
+  # - SMAL11.SA   # small caps
+  # - DIVO11.SA   # dividends
 benchmark: SPY
 data_dir: state/data
 state_dir: state

@@ -4,6 +4,9 @@
 * Crypto: BTC-USD, ETH-USD ... (USD-quoted, traded 24/7, fractional sizes)
 * Forex:  EURUSD=X, GBPUSD=X ... (only pairs quoted in USD, so profit and
   loss are always in dollars; no leverage is used)
+* B3 (Brazil): index ETFs such as BOVA11.SA (Ibovespa), SMAL11.SA (small caps),
+  DIVO11.SA (dividends). Prices are converted from BRL to USD with BRL=X so the
+  whole account stays in dollars. Local paper only (Alpaca has no B3 access).
 """
 
 from __future__ import annotations
@@ -11,9 +14,11 @@ from __future__ import annotations
 STOCK = "stock"
 CRYPTO = "crypto"
 FOREX = "forex"
+B3 = "b3"
 
-LABELS_PT = {STOCK: "Ação", CRYPTO: "Cripto", FOREX: "Forex"}
-QTY_STEP = {STOCK: 1.0, CRYPTO: 0.000001, FOREX: 1.0}
+LABELS_PT = {STOCK: "Ação", CRYPTO: "Cripto", FOREX: "Forex", B3: "B3"}
+QTY_STEP = {STOCK: 1.0, CRYPTO: 0.000001, FOREX: 1.0, B3: 1.0}
+BRL_PAIR = "BRL=X"  # Yahoo: BRL per 1 USD
 
 
 def asset_class(symbol: str) -> str:
@@ -22,12 +27,16 @@ def asset_class(symbol: str) -> str:
         return FOREX
     if s.endswith("-USD"):
         return CRYPTO
+    if s.endswith(".SA") or s == "^BVSP":
+        return B3
     return STOCK
 
 
 def validate_symbol(symbol: str) -> str | None:
     """Return an error message for unsupported symbols, else None."""
     s = symbol.upper()
+    if s == BRL_PAIR:
+        return None  # used only to convert B3 prices to dollars
     if asset_class(s) == FOREX:
         pair = s[:-2]
         if len(pair) != 6 or not pair.isalpha():

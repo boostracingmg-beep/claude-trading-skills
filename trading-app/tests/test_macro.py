@@ -78,6 +78,9 @@ def test_combination_rules():
 
 def test_every_currency_has_core_series():
     for ccy, ids in SERIES.items():
+        if ccy == "BRL":  # B3 equities only (no BRL forex pair): rate + cpi + growth
+            assert {"rate", "cpi", "growth"} <= set(ids)
+            continue
         assert {"rate", "cpi", "unemployment"} <= set(ids), ccy
 
 
