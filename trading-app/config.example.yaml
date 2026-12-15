@@ -23,6 +23,8 @@ journal_path: state/journal.sqlite
 # While the app window is open, run the daily cycle automatically on weekdays
 # at this local time (after the New York close). Empty string disables.
 auto_run_time: "19:00"
+continuous: true  # live stop/target checks + entries on each market's closed daily bar
+monitor_interval_min: 5  # minutes between live checks while the app is open
 daily_backtest: true  # re-run the 15y backtest after each daily cycle
 
 strategy:

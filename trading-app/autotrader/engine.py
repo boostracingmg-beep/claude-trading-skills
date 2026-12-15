@@ -1,7 +1,8 @@
-"""Trading engine: one daily cycle of manage-exits -> scan -> size -> guard -> order.
+"""Trading engine: a cycle of manage-exits -> scan -> size -> guard -> order.
 
-Run it once per day after the US close (or before the open). It works on
-completed daily bars, matching the backtest. Every new entry passes the
+The dashboard runs it continuously: ``monitor_exits`` checks live prices
+against stops/targets every few minutes, and ``run_once`` acts on each
+market's CLOSED daily bar (see markets.py), matching the backtest. Every new entry passes the
 RiskGuard; exits are always allowed so risk can be reduced even when trading
 is halted.
 """
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -21,6 +22,7 @@ from autotrader.config import AppConfig
 from autotrader.data import parallel_map
 from autotrader.fundamentals import make_fundamentals_fn
 from autotrader.journal import Journal
+from autotrader.markets import is_open, last_closed_bar
 from autotrader.positions import ManagedPosition, evaluate_bar, ratchet_stop
 from autotrader.risk import RiskGuard, confluence_multiplier, size_position
 from autotrader.strategy import Analysis, ConfluenceStrategy, FeatureCache
@@ -83,18 +85,36 @@ class TradingEngine:
                 self.journal.close_trade(managed[res.symbol], report.as_of, px, reason)
             report.exits.append({"symbol": res.symbol, "ok": res.ok, "reason": reason})
 
-    def run_once(self, as_of: date | None = None) -> CycleReport:
+    def closed_bar_dates(self, symbols, now: datetime | None = None) -> dict[str, date]:
+        return {s: last_closed_bar(asset_class(s), now) for s in symbols}
+
+    def run_once(self, as_of: date | None = None, now: datetime | None = None) -> CycleReport:
+        """One cycle. Live (no ``as_of``): decisions use only CLOSED daily bars of
+        each market, prices for marking use the latest quote in the data."""
+        live = as_of is None
         as_of = as_of or date.today()
         report = CycleReport(as_of=as_of.isoformat())
         held = {p.symbol for p in self.broker.get_positions()}
+        symbols = sorted(set(self.cfg.universe) | held)
+        cutoff = self.closed_bar_dates(symbols, now) if live else dict.fromkeys(symbols, as_of)
+
+        def fetch(s):
+            if live:
+                return self.provider.history(s, fresh_after=cutoff[s])
+            return self.provider.history(s, end=as_of)
+
         # Download all symbols in parallel (network bound).
-        got, errors = parallel_map(
-            lambda s: self.provider.history(s, end=as_of), sorted(set(self.cfg.universe) | held)
-        )
+        got, errors = parallel_map(fetch, symbols)
         for sym, exc in errors.items():
             self.journal.event(f"data error {sym}: {exc}", "warning")
-        histories = {s: df for s, df in got.items() if df is not None and len(df)}
-        prices = {s: float(df["close"].iloc[-1]) for s, df in histories.items()}
+        raw = {s: df for s, df in got.items() if df is not None and len(df)}
+        prices = {s: float(df["close"].iloc[-1]) for s, df in raw.items()}
+        # Never decide on a half-formed candle.
+        histories = {}
+        for s, df in raw.items():
+            df = df[df.index <= pd.Timestamp(cutoff[s])]
+            if len(df):
+                histories[s] = df
         if hasattr(self.broker, "mark"):
             self.broker.mark(prices)
 
@@ -119,6 +139,36 @@ class TradingEngine:
             self._scan_and_enter(report, histories)
         report.equity = self.broker.get_account().equity
         return report
+
+    def monitor_exits(self, now: datetime | None = None) -> list[dict]:
+        """Between daily bars: close a position at once if the live price crosses
+        its stop or target. Only for markets that are open right now."""
+        out: list[dict] = []
+        managed = self.journal.load_positions()
+        live = [s for s in managed if is_open(asset_class(s), now)]
+        if not live:
+            return out
+        quotes, errors = parallel_map(lambda s: self.provider.quote(s)["price"], live)
+        for sym, exc in errors.items():
+            self.journal.event(f"quote error {sym}: {exc}", "warning")
+        held = {p.symbol for p in self.broker.get_positions()}
+        day = (now or datetime.now()).date().isoformat()
+        for sym, px in quotes.items():
+            pos = managed[sym]
+            if sym not in held:
+                continue  # closed at the broker; the next cycle reconciles it
+            if px <= pos.stop:
+                reason = "stop_live"
+            elif px >= pos.target:
+                reason = "target_live"
+            else:
+                continue
+            res = self.broker.close_position(sym, px, reason)
+            self.journal.order(res, px)
+            if res.ok:
+                self.journal.close_trade(pos, day, res.fill_price or px, reason)
+            out.append({"symbol": sym, "ok": res.ok, "reason": reason, "price": px})
+        return out
 
     def _manage_exits(self, report: CycleReport, histories: dict[str, pd.DataFrame]) -> None:
         managed = self.journal.load_positions()

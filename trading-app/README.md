@@ -121,9 +121,30 @@ tabela em `risk.confluence_risk_multipliers`. O backtest mostra o resultado por
 número de confluências, para você conferir se mais confluências realmente
 rendem mais antes de aumentar a tabela.
 
+### Ciclo contínuo
+
+Enquanto o app está aberto, ele trabalha sozinho o tempo todo:
+
+- **A cada 5 minutos** (`monitor_interval_min`) confere o preço ao vivo das
+  posições abertas. Se o preço cruzar o stop ou o alvo, vende na hora, sem
+  esperar o fim do dia. Só confere mercados abertos.
+- **Entradas e trailing** usam somente o candle diário já fechado de cada
+  mercado, como no backtest de 15 anos. Nunca decide em um candle pela metade.
+  - Ações EUA: pregão das 9h30 às 16h de Nova York, seg a sex. O candle fecha às
+    16h de NY. Feriados da bolsa não são modelados (o app só não acha candle novo).
+  - Cripto: 24 h, todos os dias. O candle diário fecha às 0h UTC (21h de Brasília).
+  - Forex: de domingo 22h UTC a sexta 22h UTC. O candle é tratado como fechado
+    às 23h UTC.
+- O painel mostra quais mercados estão abertos e a hora da última verificação.
+- Para voltar ao ciclo de uma vez por dia: `continuous: false` e `auto_run_time`.
+
+Todos os limites de segurança continuam valendo em cada verificação. Se o
+computador desligar, o ciclo para; na Alpaca, o stop e o alvo das ações ficam
+no servidor da corretora.
+
 ### Backtest diário
 
-Depois de cada ciclo automático, o app roda de novo o backtest de 15 anos com os
+Todo dia no horário `auto_run_time` (19h), o app roda de novo o backtest de 15 anos com os
 dados que acabou de baixar (leva segundos) e mostra no painel o card **Backtest
 diário**: CAGR, drawdown, acerto e profit factor de hoje comparados com o dia
 anterior. Assim você vê se a estratégia está piorando. O histórico fica em

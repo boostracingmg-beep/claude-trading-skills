@@ -101,6 +101,10 @@ class AppConfig:
     journal_path: str = "state/journal.sqlite"
     # Local time (HH:MM) for the automatic daily cycle while the app is open; "" disables.
     auto_run_time: str = ""
+    # Continuous cycle while the dashboard is open: live stop/target checks every
+    # monitor_interval_min minutes, entries on each market's closed daily bar.
+    continuous: bool = True
+    monitor_interval_min: int = 5
     # Re-run the backtest after each daily cycle (uses the data just downloaded).
     daily_backtest: bool = True
     strategy: StrategyConfig = field(default_factory=StrategyConfig)
@@ -158,6 +162,8 @@ class AppConfig:
                 assert 0 <= hh < 24 and 0 <= mm < 60
             except (ValueError, AssertionError) as exc:
                 raise ConfigError("auto_run_time must be HH:MM, e.g. '19:00'") from exc
+        if not 1 <= self.monitor_interval_min <= 60:
+            raise ConfigError("monitor_interval_min must be between 1 and 60")
         if not self.universe:
             raise ConfigError("universe must list at least one symbol")
 

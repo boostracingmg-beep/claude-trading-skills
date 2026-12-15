@@ -165,6 +165,7 @@ def test_daily_job_runs_cycle_and_backtest(tmp_path):
         benchmark="",
         data_dir="data",
         auto_run_time="19:00",
+        continuous=False,
         strategy=StrategyConfig(use_fundamentals=False),
         risk=RiskConfig(kill_switch_file="state/KILL"),
     )
@@ -193,6 +194,7 @@ def test_daily_backtest_can_be_disabled(tmp_path):
         universe=["AAA"],
         auto_run_time="19:00",
         daily_backtest=False,
+        continuous=False,
         risk=RiskConfig(kill_switch_file="K"),
     )
     app = App(cfg, tmp_path, "csv")

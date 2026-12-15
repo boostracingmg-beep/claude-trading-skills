@@ -11,6 +11,7 @@ import html
 import json
 import secrets
 import threading
+import time
 import traceback
 import webbrowser
 from datetime import date, datetime
@@ -49,6 +50,8 @@ class App:
         self.last_backtest: Path | None = self._latest_report()
         self._fund_cache: dict = {}
         self._last_status: dict | None = None
+        self._last_tick = float("-inf")
+        self.tick_info: dict | None = None
         self._last_live: tuple[list, float | None] = ([], None)
 
     @property
@@ -189,12 +192,52 @@ class App:
 
     def auto_tick(self, now: datetime | None = None) -> bool:
         now = now or datetime.now()
-        job = "daily" if self.cfg.daily_backtest else "run"
+        if self.cfg.continuous:
+            if not self.cfg.daily_backtest:
+                return False  # trading already runs continuously
+            job = "backtest"
+        else:
+            job = "daily" if self.cfg.daily_backtest else "run"
         if self.auto_run_due(now) and self.start_job(job):
             self._auto_state.parent.mkdir(parents=True, exist_ok=True)
             self._auto_state.write_text(now.date().isoformat())
             return True
         return False
+
+    def continuous_tick(self, now: datetime | None = None, force: bool = False) -> bool:
+        """Live stop/target check, then a full cycle only when a market closed a new bar.
+
+        Skips (returns False) when the interval has not passed or another job holds
+        the engine, so it never stacks up or slows the dashboard.
+        """
+        if not self.cfg.continuous:
+            return False
+        mono = time.monotonic()
+        if not force and mono - self._last_tick < self.cfg.monitor_interval_min * 60:
+            return False
+        if not self.lock.acquire(blocking=False):
+            return False
+        try:
+            self._last_tick = mono
+            exits = self.engine.monitor_exits()
+            processed = self.engine._load_processed()
+            due = self.engine.closed_bar_dates(self.cfg.universe)
+            new_bar = any(processed.get(s, "") < str(d) for s, d in due.items())
+            rep = None
+            if new_bar or exits:
+                from autotrader.cli import write_dashboard
+
+                rep = self.engine.run_once()
+                write_dashboard(self.cfg, self.base, self.engine)
+            self.tick_info = {
+                "time": datetime.now().strftime("%H:%M"),
+                "exits": len(exits) + (len(rep.exits) if rep else 0),
+                "entries": len(rep.entries) if rep else 0,
+                "cycle": rep is not None,
+            }
+            return True
+        finally:
+            self.lock.release()
 
     def scheduler_loop(self, stop: threading.Event) -> None:
         while not stop.wait(30):
@@ -202,21 +245,39 @@ class App:
                 self.auto_tick()
             except Exception:  # never let the scheduler die silently
                 traceback.print_exc()
+            try:
+                self.continuous_tick()
+            except Exception:
+                traceback.print_exc()
 
     def schedule_text(self) -> str:
-        if not self.cfg.auto_run_time:
-            return "Ciclo automático desligado (auto_run_time vazio no config.yaml)."
-        last = self._auto_state.read_text().strip() if self._auto_state.exists() else "nunca"
-        days = (
-            "todos os dias (cripto opera 24/7)"
-            if any(asset_class(s) == CRYPTO for s in self.cfg.universe)
-            else "dias úteis"
-        )
-        return (
-            f"Ciclo automático: {days} às {self.cfg.auto_run_time}, enquanto o app estiver "
-            f"aberto{', seguido do backtest' if self.cfg.daily_backtest else ''}. "
-            f"Última execução automática: {last}."
-        )
+        from autotrader.markets import open_markets
+
+        parts = []
+        if self.cfg.continuous:
+            kinds = {asset_class(s) for s in self.cfg.universe}
+            opened = [LABELS_PT[k] for k in open_markets(kinds)]
+            t = self.tick_info
+            last = (
+                f"última verificação {t['time']} ({t['exits']} saída(s), {t['entries']} compra(s))"
+                if t
+                else "primeira verificação em instantes"
+            )
+            parts.append(
+                f"Ciclo contínuo ligado: a cada {self.cfg.monitor_interval_min} min confere "
+                "stop/alvo com o preço ao vivo e compra só no candle diário fechado de cada "
+                f"mercado. Abertos agora: {', '.join(opened) or 'nenhum'}; {last}."
+            )
+        elif self.cfg.auto_run_time:
+            parts.append(
+                f"Ciclo automático diário às {self.cfg.auto_run_time}, enquanto o app estiver aberto."
+            )
+        else:
+            parts.append("Ciclo automático desligado.")
+        if self.cfg.daily_backtest and self.cfg.auto_run_time:
+            last = self._auto_state.read_text().strip() if self._auto_state.exists() else "nunca"
+            parts.append(f"Backtest diário às {self.cfg.auto_run_time} (último: {last}).")
+        return " ".join(parts)
 
     # ---------------------------------------------------------------- charts
     STATIC_DIR = Path(__file__).resolve().parent / "static"

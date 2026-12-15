@@ -59,7 +59,13 @@ class CSVProvider:
     def __init__(self, data_dir: str | Path):
         self.data_dir = Path(data_dir)
 
-    def history(self, symbol: str, start: date | None = None, end: date | None = None):
+    def history(
+        self,
+        symbol: str,
+        start: date | None = None,
+        end: date | None = None,
+        fresh_after: date | None = None,
+    ):
         path = self.data_dir / f"{symbol.upper()}.csv"
         if not path.exists():
             raise FileNotFoundError(f"no CSV for {symbol}: {path}")
@@ -112,7 +118,17 @@ class YahooProvider:
             raise ValueError(f"Yahoo returned no data for {symbol}")
         return normalize_ohlcv(raw)
 
-    def history(self, symbol: str, start: date | None = None, end: date | None = None):
+    FRESH_RETRY_MIN = 10  # when a new bar is due, re-check Yahoo at most every 10 min
+
+    def history(
+        self,
+        symbol: str,
+        start: date | None = None,
+        end: date | None = None,
+        fresh_after: date | None = None,
+    ):
+        """Daily bars. ``fresh_after``: a closed bar for that date is due, so an
+        older cache is refreshed (at most every FRESH_RETRY_MIN minutes)."""
         end = end or date.today()
         # 16 years: covers the daily 15-year backtest plus its SMA200 warm-up.
         start = start or end - timedelta(days=int(365.25 * 16) + 30)
@@ -134,7 +150,11 @@ class YahooProvider:
             # Recent download: use it even if the asset has less history than asked
             # (e.g. SOL-USD); this used to trigger a full re-download every call.
             covers = cached.index[0].date() <= start + timedelta(days=7)
-            if age_h < self.CACHE_HOURS or (
+            missing_bar = fresh_after is not None and cached.index[-1].date() < fresh_after
+            if missing_bar:
+                if age_h * 60 < self.FRESH_RETRY_MIN:
+                    return window(cached)
+            elif age_h < self.CACHE_HOURS or (
                 covers and (date.today() - cached.index[-1].date()).days <= self.max_cache_age_days
             ):
                 return window(cached)
