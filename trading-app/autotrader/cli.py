@@ -263,6 +263,9 @@ def make_engine(cfg: AppConfig, base: Path, source: str):
     broker = make_broker(cfg, base)
     journal = Journal(base / cfg.journal_path)
     guard = _guard(cfg, base)
+    if getattr(broker, "rebased", False):
+        guard.reset_baseline("paper capital set by the shared-capital split")
+        journal.event(f"paper account rebased to {cfg.broker.paper_starting_cash:,.0f}")
     from autotrader.fundamentals import make_fundamentals_fn
 
     return TradingEngine(

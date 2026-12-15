@@ -124,6 +124,14 @@ class RiskGuard:
             self.state.events.append(reason)
 
     # ------------------------------------------------------------- updates
+    def reset_baseline(self, reason: str = "capital changed") -> None:
+        """New account size (e.g. the shared-capital split): restart peak/day equity.
+        A tripped breaker is NOT released here; that stays a manual decision."""
+        self.state.peak_equity = 0.0
+        self.state.day = ""
+        self.state.events.append(f"baseline reset: {reason}")
+        self.save()
+
     def update_equity(self, equity: float, today: date) -> None:
         """Roll the trading day and trip the circuit breaker on loss limits."""
         key = today.isoformat()

@@ -200,6 +200,46 @@ class App:
                 traceback.print_exc()
                 self.engine.journal.event(f"{name} error: {exc}", "warning")
 
+    def capital_card(self) -> str:
+        """One capital, three slices: total equity of the three strategies."""
+        al = self.cfg.allocation
+        if not al.enabled:
+            return ""
+        rows = []
+        try:
+            acct = self.engine.broker.get_account()
+            rows.append(("App principal", al.app, acct.equity))
+        except Exception:  # broker offline: show the rest
+            rows.append(("App principal", al.app, None))
+        for label, w, st in (
+            ("Carteira Momentum", al.momentum, getattr(self, "_last_momentum", None)),
+            ("Rompimento BTC", al.crypto_breakout, getattr(self, "_last_crypto", None)),
+        ):
+            rows.append((label, w, st["equity"] if st else None))
+        known = [e for _, _, e in rows if e is not None]
+        total = sum(known)
+        ret = 100 * (total / al.total_capital - 1) if len(known) == len(rows) else None
+        cls = "up" if (ret or 0) > 0 else ("down" if (ret or 0) < 0 else "")
+        out = "<section class='card'><h2>Capital único: 3 estratégias</h2>"
+        out += f"<p>Total <b>{total:,.2f}</b> de {al.total_capital:,.0f}"
+        if ret is not None:
+            out += f" · <span class='{cls}'>{ret:+.2f}%</span>"
+        out += "</p><div class='scroll'><table><thead><tr><th>Fatia</th><th>Peso</th>"
+        out += "<th>Início</th><th>Agora</th><th>Resultado</th></tr></thead><tbody>"
+        for label, w, eq in rows:
+            start = al.total_capital * w
+            res = "—" if eq is None else f"{100 * (eq / start - 1):+.2f}%" if start else "—"
+            out += (
+                f"<tr><td>{label}</td><td>{w:.0%}</td><td>{start:,.0f}</td>"
+                f"<td>{_px(eq)}</td><td>{res}</td></tr>"
+            )
+        out += (
+            "</tbody></table></div><p class='sub'>Cada estratégia opera só a sua fatia, com os "
+            "próprios limites de risco e sem alavancagem; juntas nunca passam do capital total. "
+            "O kill switch para as três.</p></section>"
+        )
+        return out
+
     def crypto_card(self) -> str:
         if self.crypto is None:
             return ""
@@ -626,12 +666,10 @@ class App:
         else:
             status = {"mode_label": mode_label(self.cfg), "account": {}, "halted": ""}
         status["interactive"] = True
+        mom, cry = self.momentum_card(), self.crypto_card()  # fill the cached statuses first
         page = dashboard_html(
             status,
-            extra_top=self.actions_html()
-            + self.momentum_card()
-            + self.crypto_card()
-            + self.backtest_card(),
+            extra_top=self.actions_html() + self.capital_card() + mom + cry + self.backtest_card(),
         )
         page = page.replace(
             "</form>", f"<input type='hidden' name='token' value='{self.token}'></form>"

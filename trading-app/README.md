@@ -219,9 +219,9 @@ em `state/momentum/`), para as duas nunca brigarem pela mesma posição.
   ~20%. Segurar todos os ativos rendeu mais (Sharpe ~0,97) com queda bem maior (~44%).
   Resultado passado não garante resultado futuro.
 
-### Terceiro modo: cripto rompimento de 24 dias, comprado e vendido (papel, separada)
+### Terceiro modo: rompimento de BTC de 24 dias, comprado e vendido (papel)
 
-Conta de papel própria (10.000 simulados, em `state/crypto_breakout/`) para BTC, ETH e SOL.
+Conta de papel própria (em `state/crypto_breakout/`), só BTC (escolha sua).
 Aqui, e só aqui, a venda é decidida pelo gráfico (escolha sua de 15/12/2026).
 
 - Compra quando o fechamento diário passa a máxima dos 24 dias anteriores, com o preço
@@ -236,6 +236,23 @@ Aqui, e só aqui, a venda é decidida pelo gráfico (escolha sua de 15/12/2026).
   de até 6%, enquanto segurar perdeu até 95%. Resultado passado não garante futuro.
 - Vender cripto a descoberto de verdade exige corretora de derivativos (a Alpaca não
   permite), por isso este modo roda só no papel local.
+
+### Capital único: as 3 estratégias juntas (1/3 cada)
+
+App principal, carteira Momentum e rompimento de BTC usam o mesmo capital
+(`allocation.total_capital`, padrão 30.000 simulados), um terço para cada. Cada uma
+opera só a sua fatia, com os próprios limites e sem alavancagem; juntas nunca passam
+do total. O kill switch para as três. O painel mostra o total e cada fatia no card
+"Capital único". Ao mudar o capital, as contas de papel são reajustadas (as posições
+abertas ficam) e a base de queda máxima recomeça.
+
+Backtest 2015–2026 (desde que há BTC), fatias rebalanceadas todo mês: +208%, 10,3% ao
+ano, queda máxima -11,2%, melhor retorno por risco do que qualquer uma sozinha (o
+rompimento de BTC não se move junto com as outras). Em 2025 + 2026: -2% (o app
+principal sozinho: -11%). Resultado passado não garante resultado futuro.
+
+Com corretora real (Alpaca) o app principal usa o saldo da conta da corretora, não a
+fatia; a Momentum e o BTC continuam no papel local.
 
 ## Abrir com um clique
 

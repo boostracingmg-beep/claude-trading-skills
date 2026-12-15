@@ -100,6 +100,8 @@ class CryptoBreakoutEngine:
         risk.max_open_positions = len(self.ccfg.symbols)
         risk.max_order_notional = self.ccfg.capital * 10  # sized by risk_pct + position cap
         self.guard = RiskGuard(risk, self.dir / "risk_state.json", base_dir=base)
+        if self.broker.rebased:
+            self.guard.reset_baseline("capital set by the shared-capital split")
         self.state_path = self.dir / "state.json"
 
     def state(self) -> dict:

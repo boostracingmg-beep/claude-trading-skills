@@ -83,3 +83,25 @@ def test_alpaca_requires_env(monkeypatch):
     monkeypatch.delenv("ALPACA_API_KEY", raising=False)
     with pytest.raises(AlpacaError):
         AlpacaBroker(session=FakeSession())
+
+
+def test_paper_broker_rebases_when_capital_changes(tmp_path):
+    b = PaperBroker(100_000, slippage_bps=0, state_path=tmp_path / "p.json")
+    b.buy("A", 10, 100)
+    b2 = PaperBroker(10_000, slippage_bps=0, state_path=tmp_path / "p.json")
+    assert b2.rebased and b2.get_positions()[0].qty == 10
+    assert b2.get_account().equity == pytest.approx(10_000)
+    b3 = PaperBroker(10_000, slippage_bps=0, state_path=tmp_path / "p.json")
+    assert not b3.rebased
+
+
+def test_allocation_splits_one_capital(tmp_path):
+    from autotrader.config import load_config
+
+    p = tmp_path / "c.yaml"
+    p.write_text("allocation: {total_capital: 30000}\nbroker: {paper_starting_cash: 100000}\n")
+    cfg = load_config(p)
+    assert cfg.broker.paper_starting_cash == pytest.approx(10_000)
+    assert cfg.momentum.capital == pytest.approx(10_000)
+    assert cfg.crypto_breakout.capital == pytest.approx(10_000)
+    assert cfg.crypto_breakout.symbols == ["BTC-USD"]

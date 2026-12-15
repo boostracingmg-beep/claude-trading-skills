@@ -96,7 +96,7 @@ shorts:
 momentum:
   enabled: true
   use_fundamentals: false # your choice: no fundamentals filter in this mode
-  capital: 10000          # simulated cash of this separate paper account
+  capital: 10000          # replaced by allocation below when it is enabled
   top_n: 5                # hold at most the 5 strongest assets
   target_vol: 0.15        # aim for ~15% annual volatility (rest in cash)
   max_weight: 0.25        # never more than 25% in one asset
@@ -107,13 +107,24 @@ momentum:
 # checked against the live price every few minutes.
 crypto_breakout:
   enabled: true
-  symbols: [BTC-USD, ETH-USD, SOL-USD]
-  capital: 10000
+  symbols: [BTC-USD]      # your choice: BTC only
+  capital: 10000          # replaced by allocation below when it is enabled
   lookback: 24            # break of the prior 24-day high (buy) / low (sell)
   trend_sma: 50           # buys only above the 50-day average, sells only below
   stop_atr: 3.0
   target_r: 6.0           # target = 6 x the stop distance
   max_hold_days: 20
   risk_pct: 1.0           # % of this account risked per trade
-  max_position_frac: 0.34 # no leverage: at most ~1/3 of the account per coin
+  max_position_frac: 1.0  # no leverage: at most the whole slice in the coin
   shorts: true
+
+# ONE capital shared by the 3 strategies (your choice: 1/3 each). Each strategy
+# trades only its own slice with its own risk limits and no leverage, so together
+# they never use more than total_capital. Overrides broker.paper_starting_cash,
+# momentum.capital and crypto_breakout.capital. The kill switch stops all three.
+allocation:
+  enabled: true
+  total_capital: 30000
+  app: 0.3333
+  momentum: 0.3333
+  crypto_breakout: 0.3333

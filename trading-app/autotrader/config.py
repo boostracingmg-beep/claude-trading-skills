@@ -132,6 +132,22 @@ class MomentumModeConfig:
 
 
 @dataclass
+class AllocationConfig:
+    """One capital shared by the 3 strategies (user choice 2026-12-15: 1/3 each).
+
+    Each strategy trades its own slice (sub-account) with its own risk limits, so
+    together they never use more than ``total_capital`` (no leverage anywhere).
+    The kill switch is shared. Slices are not rebalanced automatically.
+    """
+
+    enabled: bool = True
+    total_capital: float = 30_000.0
+    app: float = 1 / 3
+    momentum: float = 1 / 3
+    crypto_breakout: float = 1 / 3
+
+
+@dataclass
 class CryptoBreakoutConfig:
     """Third mode: daily 24-day breakout on crypto, LONG AND SHORT, on its own PAPER account.
 
@@ -140,7 +156,7 @@ class CryptoBreakoutConfig:
     """
 
     enabled: bool = True
-    symbols: list = field(default_factory=lambda: ["BTC-USD", "ETH-USD", "SOL-USD"])
+    symbols: list = field(default_factory=lambda: ["BTC-USD"])  # user: BTC only (2026-12-15)
     capital: float = 10_000.0  # separate simulated account
     lookback: int = 24  # breakout of the prior 24 daily highs / lows
     trend_sma: int = 50  # longs only above the 50-day average, shorts only below
@@ -149,7 +165,7 @@ class CryptoBreakoutConfig:
     target_r: float = 6.0  # target = 6 x the stop distance
     max_hold_days: int = 20
     risk_pct: float = 1.0  # % of this account risked per trade
-    max_position_frac: float = 0.34  # no leverage: at most ~1/3 of the account per coin
+    max_position_frac: float = 1.0  # no leverage: at most the whole slice in the coin
     shorts: bool = True
 
 
@@ -185,6 +201,7 @@ class AppConfig:
     shorts: ShortConfig = field(default_factory=ShortConfig)
     momentum: MomentumModeConfig = field(default_factory=MomentumModeConfig)
     crypto_breakout: CryptoBreakoutConfig = field(default_factory=CryptoBreakoutConfig)
+    allocation: AllocationConfig = field(default_factory=AllocationConfig)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -241,10 +258,22 @@ class AppConfig:
         mo = self.momentum
         if not 0 < mo.max_weight <= 0.5 or not 1 <= mo.top_n <= 20:
             raise ConfigError("momentum.max_weight must be in (0, 0.5] and top_n in 1..20")
-        if not 0 < mo.target_vol <= 0.5 or mo.capital <= 0:
+        if not 0 < mo.target_vol <= 0.5 or mo.capital < 0:
             raise ConfigError("momentum.target_vol must be in (0, 0.5] and capital > 0")
+        al = self.allocation
+        if al.enabled:
+            w = (al.app, al.momentum, al.crypto_breakout)
+            if min(w) < 0 or not 0.99 <= sum(w) <= 1.01 or al.total_capital <= 0:
+                raise ConfigError("allocation: app + momentum + crypto_breakout must add to 1")
+            tot = sum(w)  # normalise so 0.3333 x 3 gives exact thirds
+            al.app, al.momentum, al.crypto_breakout = (x / tot for x in w)
+            self.broker.paper_starting_cash = al.total_capital * al.app
+            self.momentum.capital = al.total_capital * al.momentum
+            self.crypto_breakout.capital = al.total_capital * al.crypto_breakout
+            self.momentum.enabled = self.momentum.enabled and al.momentum > 0
+            self.crypto_breakout.enabled = self.crypto_breakout.enabled and al.crypto_breakout > 0
         cb = self.crypto_breakout
-        if not 0 < cb.risk_pct <= 2 or not 0 < cb.max_position_frac <= 1 or cb.capital <= 0:
+        if not 0 < cb.risk_pct <= 2 or not 0 < cb.max_position_frac <= 1 or cb.capital < 0:
             raise ConfigError("crypto_breakout: risk_pct in (0, 2], max_position_frac in (0, 1]")
         if cb.lookback < 5 or cb.stop_atr <= 0 or cb.target_r <= 0 or cb.max_hold_days < 1:
             raise ConfigError("crypto_breakout: invalid lookback/stop_atr/target_r/max_hold_days")
@@ -304,6 +333,7 @@ def load_config(path: str | Path | None) -> AppConfig:
             "shorts": ShortConfig,
             "momentum": MomentumModeConfig,
             "crypto_breakout": CryptoBreakoutConfig,
+            "allocation": AllocationConfig,
         }
         kwargs = {}
         for key, value in raw.items():

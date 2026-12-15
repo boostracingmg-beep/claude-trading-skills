@@ -58,6 +58,8 @@ class MomentumEngine:
         risk.max_open_positions = self.mcfg.top_n
         risk.kill_switch_file = str(Path(cfg.risk.kill_switch_file))  # shared kill switch
         self.guard = RiskGuard(risk, self.dir / "risk_state.json", base_dir=base)
+        if self.broker.rebased:
+            self.guard.reset_baseline("capital set by the shared-capital split")
         self.state_path = self.dir / "state.json"
 
     # ---------------------------------------------------------------- state

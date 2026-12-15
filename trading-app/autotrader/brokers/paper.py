@@ -14,7 +14,7 @@ class PaperBroker(Broker):
 
     def __init__(
         self,
-        starting_cash: float = 100_000.0,
+        starting_cash: float | None = None,  # None: keep the stored account (100k if new)
         slippage_bps: float = 5.0,
         commission_per_share: float = 0.0,
         state_path: str | Path | None = None,
@@ -22,21 +22,47 @@ class PaperBroker(Broker):
         self.slippage = slippage_bps / 10_000
         self.commission = commission_per_share
         self.state_path = Path(state_path) if state_path else None
-        self.cash = starting_cash
+        self.cash = 100_000.0 if starting_cash is None else starting_cash
         self.positions: dict[str, dict] = {}
         self.marks: dict[str, float] = {}
+        self.capital = self.cash
+        self.rebased = False
         if self.state_path and self.state_path.exists():
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
             self.cash = data["cash"]
             self.positions = data["positions"]
             self.marks = data.get("marks", {})
+            old = data.get("capital")
+            self.capital = old if old is not None else self.capital
+            if starting_cash is not None and (old is None or abs(old - starting_cash) > 1e-6):
+                self._rebase(starting_cash, old)
+
+    def _rebase(self, capital: float, old: float | None) -> None:
+        """The configured capital changed (e.g. the shared-capital split): move cash so
+        the account restarts from the new capital. Open positions are kept at cost."""
+        cost = sum(p["qty"] * p["avg"] for p in self.positions.values())
+        if old is None:
+            old = self.cash + cost
+        new_cash = self.cash + (capital - old)
+        if new_cash < 0:
+            new_cash = max(capital - cost, 0.0)
+        self.cash = new_cash
+        self.capital = capital
+        self.rebased = True
+        self._save()
 
     def _save(self) -> None:
         if self.state_path:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
             self.state_path.write_text(
                 json.dumps(
-                    {"cash": self.cash, "positions": self.positions, "marks": self.marks}, indent=2
+                    {
+                        "cash": self.cash,
+                        "positions": self.positions,
+                        "marks": self.marks,
+                        "capital": self.capital,
+                    },
+                    indent=2,
                 ),
                 encoding="utf-8",
             )

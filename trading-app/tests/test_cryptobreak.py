@@ -47,7 +47,9 @@ def test_size_respects_risk_and_position_cap():
     cfg = CryptoBreakoutConfig()
     q = CB.size(10_000, 100.0, 90.0, cfg)  # 1% risk -> 10 units = 1000 notional
     assert abs(q - 10) < 1e-6
-    q = CB.size(10_000, 100.0, 99.9, cfg)  # tiny stop: capped at 34% of the account
+    q = CB.size(10_000, 100.0, 99.9, cfg)  # tiny stop: capped at the whole slice
+    assert q * 100 <= 10_000 + 1e-6
+    q = CB.size(10_000, 100.0, 99.9, CryptoBreakoutConfig(max_position_frac=0.34))
     assert q * 100 <= 3_400 + 1e-6
 
 
@@ -67,7 +69,7 @@ def test_engine_opens_short_and_long_and_kill_switch_flattens(tmp_path):
         sides |= {p["side"] for p in eng.status()["positions"]}
     assert sides == {"long", "short"}
     st = eng.status()
-    assert all(p["qty"] * p["entry"] <= 0.35 * st["equity"] + 1 for p in st["positions"])
+    assert all(p["qty"] * p["entry"] <= st["equity"] + 1 for p in st["positions"])
     eng.guard.engage_kill_switch("test")
     rep = eng.run_once(now=_now(data["BTC-USD"].index[200]))
     assert rep.halted and not eng.broker.get_positions()
