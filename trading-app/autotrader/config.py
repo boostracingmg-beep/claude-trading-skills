@@ -40,6 +40,12 @@ class StrategyConfig:
     forex_ichimoku_filter: bool = True
     # Decision by confluences (max 9; positive fundamentals count double, see strategy.py).
     min_confluences: int = 5
+    # Entry trigger: "fib" (pullback, default), "ema_cross" (EMA 12/26) or
+    # "sma_cross" (SMA 20/50). Cross modes exit on the opposite cross.
+    entry_mode: str = "fib"
+    # Count "EMA 12 above EMA 26" as one more confluence (max 10).
+    ema_confluence: bool = False
+    cross_stop_atr: float = 3.0  # protective stop for cross entries
 
 
 @dataclass
@@ -153,8 +159,10 @@ class AppConfig:
             raise ConfigError("risk.confluence_risk_multipliers: numbers only") from exc
         if any(not 0 < v <= 2 for v in r.confluence_risk_multipliers.values()):
             raise ConfigError("risk.confluence_risk_multipliers values must be in (0, 2]")
-        if not 1 <= self.strategy.min_confluences <= 9:
-            raise ConfigError("strategy.min_confluences must be between 1 and 9")
+        if not 1 <= self.strategy.min_confluences <= 10:
+            raise ConfigError("strategy.min_confluences must be between 1 and 10")
+        if self.strategy.entry_mode not in ("fib", "ema_cross", "sma_cross"):
+            raise ConfigError("strategy.entry_mode must be 'fib', 'ema_cross' or 'sma_cross'")
         if not 0 < r.max_position_pct <= 100:
             raise ConfigError("risk.max_position_pct must be in (0, 100]")
         if r.max_open_positions < 1:

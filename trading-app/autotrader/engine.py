@@ -212,6 +212,18 @@ class TradingEngine:
                 )
             else:
                 feats = FeatureCache(df, self.cfg.strategy)
+                if pos.side == "long" and self.strategy.exit_signal(feats, len(df) - 1):
+                    px = float(bar["close"])
+                    res = self.broker.close_position(sym, px, "cross_exit")
+                    self.journal.order(res, px)
+                    if res.ok:
+                        self.journal.close_trade(
+                            pos, report.as_of, res.fill_price or px, "cross_exit"
+                        )
+                    report.exits.append(
+                        {"symbol": sym, "ok": res.ok, "reason": "cross_exit", "msg": res.message}
+                    )
+                    continue
                 ratchet_stop(pos, float(bar["close"]), float(feats.atr.iloc[-1]), self.cfg.exits)
                 self.journal.save_position(pos)
 

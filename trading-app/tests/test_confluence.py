@@ -72,3 +72,30 @@ def test_no_fundamentals_mode_uses_base_risk():
     a = _analyze(None, use_fundamentals=False)
     assert a.is_signal
     assert confluence_multiplier(RiskConfig(), a.confluences, a.fundamentals_counted) == 1.0
+
+
+def test_cross_entry_mode_and_exit():
+    import numpy as np
+    from autotrader.backtest import Backtester
+    from autotrader.strategy import FeatureCache
+    from synthetic import make_ohlcv
+
+    df = make_ohlcv(n=900, seed=11, drift=0.001)
+    cfg = AppConfig(
+        universe=["AAA"], strategy=StrategyConfig(use_fundamentals=False, entry_mode="sma_cross")
+    )
+    f = FeatureCache(df, cfg.strategy)
+    assert f.cross_up.any() and f.cross_down.any()
+    assert not (f.cross_up & f.cross_down).any()
+    strat = ConfluenceStrategy(cfg.strategy)
+    i = int(np.flatnonzero(f.candidate)[0])
+    a = strat.analyze("AAA", df, None, f, i)
+    assert a.fib_ok and a.stop < a.entry < a.target
+    res = Backtester(cfg).run({"AAA": df})
+    assert any(t.reason == "cross_exit" for t in res.trades)
+
+
+def test_ema_confluence_adds_a_point():
+    a = _analyze(55, ema_confluence=True)
+    b = _analyze(55)
+    assert a.max_confluences == 10 and a.confluences >= b.confluences

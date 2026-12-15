@@ -234,6 +234,23 @@ class Backtester:
                         )
                     )
                     del open_pos[sym]
+                elif self.strategy.exit_signal(f, i):
+                    px = c * (1 - self.slip)
+                    cash += pos.qty * px - pos.qty * self.comm
+                    trades.append(
+                        ClosedTrade(
+                            sym,
+                            pos.qty,
+                            pos.entry_date,
+                            pos.entry_price,
+                            str(day.date()),
+                            px,
+                            "cross_exit",
+                            pos.initial_risk,
+                            pos.confluences,
+                        )
+                    )
+                    del open_pos[sym]
                 else:
                     ratchet_stop(pos, c, float(feats[sym].atr_a[i]), self.cfg.exits)
 

@@ -42,8 +42,9 @@ CONFLUENCE_WEIGHTS = {
     "candle_rsi": 1,
     "macd_rising": 1,
     "ichimoku": 1,
+    "ema_trend": 1,  # only when strategy.ema_confluence is on
 }
-MAX_CONFLUENCES = sum(CONFLUENCE_WEIGHTS.values())
+MAX_CONFLUENCES = sum(CONFLUENCE_WEIGHTS.values()) - 1  # 9 without the optional EMA
 STRONG_FUNDAMENTAL = 70.0
 CONFLUENCE_LABELS_PT = {
     "fundamentals_positive": "Fundamentos positivos (x2)",
@@ -54,6 +55,7 @@ CONFLUENCE_LABELS_PT = {
     "candle_rsi": "Candle + RSI",
     "macd_rising": "MACD subindo",
     "ichimoku": "Acima da nuvem Ichimoku",
+    "ema_trend": "EMA 12 acima da EMA 26",
 }
 
 
@@ -134,9 +136,27 @@ class FeatureCache:
         self.cloud_top = self.ichimoku["cloud_top"].to_numpy(dtype=float)
         self.tenkan = self.ichimoku["tenkan"].to_numpy(dtype=float)
         self.kijun = self.ichimoku["kijun"].to_numpy(dtype=float)
+        ema_f = close.ewm(span=12, adjust=False).mean().to_numpy(dtype=float)
+        ema_s = close.ewm(span=26, adjust=False).mean().to_numpy(dtype=float)
+        self.ema_up = ema_f > ema_s
+        if cfg.entry_mode == "sma_cross":
+            fast = close.rolling(20).mean().to_numpy(dtype=float)
+            slow = close.rolling(50).mean().to_numpy(dtype=float)
+        else:
+            fast, slow = ema_f, ema_s
+        above = fast > slow
+        was = np.roll(above, 1)
+        was[0] = True
+        below_prev = np.roll(fast <= slow, 1)
+        below_prev[0] = False
+        self.cross_up = above & below_prev  # crossed above on this bar
+        self.cross_down = (~above) & was & ~np.isnan(slow)
         prev = np.roll(self.c, 1)
         prev[0] = np.nan
         with np.errstate(invalid="ignore"):
+            if cfg.entry_mode != "fib":
+                self.candidate = self.cross_up & (self.c > self.ss)
+                return
             # Bars that can possibly signal: trend + bullish candle + RSI in range.
             self.candidate = (
                 (self.c > self.ss)
@@ -170,6 +190,10 @@ class ConfluenceStrategy:
 
     def __init__(self, cfg: StrategyConfig | None = None):
         self.cfg = cfg or StrategyConfig()
+
+    def exit_signal(self, f: FeatureCache, i: int) -> bool:
+        """Cross modes leave on the opposite cross (checked on the closed bar)."""
+        return self.cfg.entry_mode != "fib" and bool(f.cross_down[i])
 
     @property
     def warmup(self) -> int:
@@ -239,6 +263,14 @@ class ConfluenceStrategy:
         else:
             a.reasons.append("no recent Fibonacci upswing")
 
+        if cfg.entry_mode != "fib":
+            # Cross entry replaces the Fibonacci pullback; the swing still feeds the report.
+            a.fib_ok = bool(f.cross_up[i])
+            fib_pts = 35.0 if a.fib_ok else 0.0
+            a.reasons = [r for r in a.reasons if "Fibonacci" not in r]
+            if not a.fib_ok:
+                a.reasons.append(f"no {cfg.entry_mode.replace('_', ' ')} on this bar")
+
         # --- Momentum / confirmation (0-30)
         mom_pts = 0.0
         bullish = a.close > bar_open and a.close > prev_close
@@ -249,7 +281,7 @@ class ConfluenceStrategy:
             mom_pts += 10
         if not np.isnan(hist_now) and not np.isnan(hist_prev) and hist_now > hist_prev:
             mom_pts += 8
-        a.confirm_ok = bool(bullish and rsi_ok)
+        a.confirm_ok = bool(bullish and rsi_ok) or cfg.entry_mode != "fib"
         if not a.confirm_ok:
             a.reasons.append("no bullish confirmation (candle/RSI)")
 
@@ -267,7 +299,12 @@ class ConfluenceStrategy:
             if cfg.use_fundamentals and cfg.require_fundamentals:
                 a.reasons.append("no fundamental data (required)")
 
-        if a.fib is not None and a.atr and a.atr > 0:
+        if cfg.entry_mode != "fib" and a.atr and a.atr > 0:
+            a.entry = a.close
+            a.stop = a.close - cfg.cross_stop_atr * a.atr
+            a.target = a.close * 100  # no fixed target: the opposite cross or the trail exits
+            a.reward_risk = 99.0
+        elif a.fib is not None and a.atr and a.atr > 0:
             a.entry = a.close
             a.stop = a.fib.retracements[0.786] - cfg.stop_atr_buffer * a.atr
             a.target = a.fib.extensions.get(cfg.target_extension) or a.fib.extensions[1.272]
@@ -289,6 +326,9 @@ class ConfluenceStrategy:
             "macd_rising": macd_up,
             "ichimoku": above_cloud,
         }
+        if cfg.ema_confluence:
+            checks["ema_trend"] = bool(f.ema_up[i])
+            a.max_confluences = MAX_CONFLUENCES + 1
         a.fundamentals_counted = bool(cfg.use_fundamentals)
         if cfg.use_fundamentals and fundamental_score is not None:
             checks["fundamentals_positive"] = fundamental_score >= cfg.min_fundamental_score

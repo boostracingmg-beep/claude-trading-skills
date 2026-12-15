@@ -40,6 +40,8 @@ strategy:
   require_fundamentals: true  # no fundamental data -> no trade
   forex_min_reward_risk: 2.0   # forex needs at least 1:2
   forex_ichimoku_filter: true  # forex: price above the Ichimoku cloud
+  entry_mode: fib        # fib (default) | ema_cross | sma_cross (tested 2026-12: no clear gain)
+  ema_confluence: false  # count EMA 12 > EMA 26 as one more confluence (max 10)
   min_confluences: 5  # of 9; positive fundamentals count 2, strong fundamentals +1
 
 risk:
