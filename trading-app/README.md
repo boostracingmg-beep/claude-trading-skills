@@ -79,13 +79,14 @@ Todas as condições abaixo precisam ser verdadeiras no fechamento do dia:
 1. **Tendência:** preço acima da SMA200 e SMA50 acima da SMA200.
 2. **Fibonacci:** a última perna (60 pregões) é de alta; o candle tocou a zona
    de 38,2%–61,8% de retração e fechou acima de 61,8%.
-3. **Confirmação:** candle de alta (fecha acima da abertura e do dia anterior) e
-   RSI entre 35 e 70.
+3. **Confirmação:** candle de alta (fecha acima da abertura e do dia anterior).
+   RSI, MACD e Bollinger são confluências fracas e opcionais (0,5 cada), nunca
+   obrigatórias (`weak_indicators: true`, padrão desde 15/12/2026).
 4. **Relação ganho/risco** de pelo menos 1,5, com stop abaixo de 78,6% (menos
    meio ATR) e alvo na extensão de 261,8%.
 5. **Score combinado** ≥ 60 (a parte gráfica soma tendência 35 + Fibonacci 35 +
    momento 30).
-6. **Confluências:** pelo menos 5 de 9 (`min_confluences`).
+6. **Confluências:** pelo menos 5 de 9,5 (`min_confluences`).
 
 ### Confluências decidem o tamanho do lote
 
@@ -98,10 +99,12 @@ Cada fator que aponta para compra soma pontos. Os fundamentos valem mais:
 | Tendência de alta (preço e SMA50 acima da SMA200) | 1 |
 | SMA200 subindo | 1 |
 | Repique na zona de Fibonacci | 1 |
-| Candle de alta + RSI | 1 |
-| MACD subindo | 1 |
+| Candle de alta | 1 |
 | Preço acima da nuvem Ichimoku | 1 |
-| **Total possível** | **9** |
+| RSI entre 35 e 70 (fraca) | 0,5 |
+| MACD subindo (fraca) | 0,5 |
+| Preço na metade de baixo da Bollinger (fraca) | 0,5 |
+| **Total possível** | **9,5** |
 
 Risco por operação = risco base (1%) × multiplicador:
 

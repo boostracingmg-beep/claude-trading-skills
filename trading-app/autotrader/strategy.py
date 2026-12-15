@@ -43,8 +43,15 @@ CONFLUENCE_WEIGHTS = {
     "macd_rising": 1,
     "ichimoku": 1,
     "ema_trend": 1,  # only when strategy.ema_confluence is on
+    # weak, optional (only when strategy.weak_indicators is on; replace candle_rsi/macd_rising)
+    "candle": 1,
+    "rsi_ok": 0.5,
+    "macd_weak": 0.5,
+    "bollinger_low": 0.5,
 }
-MAX_CONFLUENCES = sum(CONFLUENCE_WEIGHTS.values()) - 1  # 9 without the optional EMA
+WEAK_KEYS = ("candle", "rsi_ok", "macd_weak", "bollinger_low")
+MAX_CONFLUENCES = 9  # without the optional EMA and the weak-indicator mode
+MAX_WEAK_CONFLUENCES = 9.5  # weak mode: candle 1 + RSI/MACD/Bollinger 0.5 each, no candle_rsi/macd
 STRONG_FUNDAMENTAL = 70.0
 CONFLUENCE_LABELS_PT = {
     "fundamentals_positive": "Fundamentos positivos (x2)",
@@ -56,6 +63,10 @@ CONFLUENCE_LABELS_PT = {
     "macd_rising": "MACD subindo",
     "ichimoku": "Acima da nuvem Ichimoku",
     "ema_trend": "EMA 12 acima da EMA 26",
+    "candle": "Candle de alta",
+    "rsi_ok": "RSI na faixa (fraca)",
+    "macd_weak": "MACD subindo (fraca)",
+    "bollinger_low": "Metade de baixo da Bollinger (fraca)",
 }
 
 
@@ -122,6 +133,7 @@ class FeatureCache:
         self.atr = ind.atr(df, cfg.atr_period)
         self.macd_hist = ind.macd(close)["hist"]
         self.ichimoku = ind.ichimoku(df)
+        self.bb_mid = ind.bollinger(close)["mid"].to_numpy(dtype=float)
         # numpy views: scalar access in the hot loop is ~50x faster than pandas .iloc
         self.index = df.index
         self.o = df["open"].to_numpy(dtype=float)
@@ -156,6 +168,11 @@ class FeatureCache:
         with np.errstate(invalid="ignore"):
             if cfg.entry_mode != "fib":
                 self.candidate = self.cross_up & (self.c > self.ss)
+                return
+            if cfg.weak_indicators:  # RSI is optional: trend + bullish candle only
+                self.candidate = (
+                    (self.c > self.ss) & (self.sf > self.ss) & (self.c > self.o) & (self.c > prev)
+                )
                 return
             # Bars that can possibly signal: trend + bullish candle + RSI in range.
             self.candidate = (
@@ -281,7 +298,15 @@ class ConfluenceStrategy:
             mom_pts += 10
         if not np.isnan(hist_now) and not np.isnan(hist_prev) and hist_now > hist_prev:
             mom_pts += 8
-        a.confirm_ok = bool(bullish and rsi_ok) or cfg.entry_mode != "fib"
+        macd_rise = bool(
+            not np.isnan(hist_now) and not np.isnan(hist_prev) and hist_now > hist_prev
+        )
+        bb_low = bool(not np.isnan(f.bb_mid[i]) and a.close <= f.bb_mid[i])
+        if cfg.weak_indicators:  # candle confirms; RSI/MACD/Bollinger only add a little
+            mom_pts = (22.0 if bullish else 0.0) + 8.0 * (rsi_ok + macd_rise + bb_low) / 3
+            a.confirm_ok = bool(bullish) or cfg.entry_mode != "fib"
+        else:
+            a.confirm_ok = bool(bullish and rsi_ok) or cfg.entry_mode != "fib"
         if not a.confirm_ok:
             a.reasons.append("no bullish confirmation (candle/RSI)")
 
@@ -322,13 +347,17 @@ class ConfluenceStrategy:
             "trend": a.trend_ok,
             "sma200_rising": bool(f.ss[i] > f.ss[i - 20]),
             "fibonacci_bounce": a.fib_ok,
-            "candle_rsi": a.confirm_ok,
-            "macd_rising": macd_up,
             "ichimoku": above_cloud,
         }
+        if cfg.weak_indicators:
+            checks.update(candle=bool(bullish), rsi_ok=bool(rsi_ok), macd_weak=macd_up,
+                          bollinger_low=bb_low)  # fmt: skip
+            a.max_confluences = MAX_WEAK_CONFLUENCES
+        else:
+            checks.update(candle_rsi=a.confirm_ok, macd_rising=macd_up)
         if cfg.ema_confluence:
             checks["ema_trend"] = bool(f.ema_up[i])
-            a.max_confluences = MAX_CONFLUENCES + 1
+            a.max_confluences += 1
         a.fundamentals_counted = bool(cfg.use_fundamentals)
         if cfg.use_fundamentals and fundamental_score is not None:
             checks["fundamentals_positive"] = fundamental_score >= cfg.min_fundamental_score

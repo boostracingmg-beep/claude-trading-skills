@@ -541,7 +541,7 @@ class App:
                     f"<td>{_px(r['close'])}</td><td>{_px(r.get('stop'))}</td>"
                     f"<td>{_px(r.get('target'))}</td><td class='wrap'>{why}</td></tr>"
                 )
-            out += "</tbody></table></div><p class='sub'>Analisar não envia ordens. Score = 60% fundamentalista + 40% gráfico; compra só com fundamentos ≥ 50, todos os filtros gráficos e ≥ 5 confluências (de 9; fundamentos valem 2+1). Mais confluências = lote maior. VENDA só com fundamentos ≤ 35 e notícias negativas (o gráfico não decide a venda).</p></section>"
+            out += "</tbody></table></div><p class='sub'>Analisar não envia ordens. Score = 60% fundamentalista + 40% gráfico; compra só com fundamentos ≥ 50, todos os filtros gráficos e ≥ 5 confluências (de 9,5; fundamentos valem 2+1; MACD, RSI e Bollinger são fracas, 0,5 cada e opcionais). Mais confluências = lote maior. VENDA só com fundamentos ≤ 35 e notícias negativas (o gráfico não decide a venda).</p></section>"
         return out
 
     def page(self) -> str:

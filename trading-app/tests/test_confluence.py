@@ -15,8 +15,8 @@ def _analyze(fscore, **kw):
 
 
 def test_confluences_listed_and_fundamentals_count_double():
-    weak = _analyze(55)
-    strong = _analyze(75)
+    weak = _analyze(55, weak_indicators=False)
+    strong = _analyze(75, weak_indicators=False)
     assert weak.is_signal and strong.is_signal
     # positive fundamentals = 2 confluences, strong fundamentals = +1 more
     assert "fundamentals_positive" in weak.confluence_list
@@ -96,6 +96,21 @@ def test_cross_entry_mode_and_exit():
 
 
 def test_ema_confluence_adds_a_point():
-    a = _analyze(55, ema_confluence=True)
-    b = _analyze(55)
+    a = _analyze(55, ema_confluence=True, weak_indicators=False)
+    b = _analyze(55, weak_indicators=False)
     assert a.max_confluences == 10 and a.confluences >= b.confluences
+
+
+def test_weak_indicators_are_optional_confluences():
+    from autotrader.config import StrategyConfig
+    from autotrader.strategy import FeatureCache
+    from synthetic import make_ohlcv
+
+    a = _analyze(75, weak_indicators=True)
+    assert a.max_confluences == 9.5
+    assert "candle_rsi" not in a.confluence_list and "macd_rising" not in a.confluence_list
+    assert not any("candle/RSI" in r for r in a.reasons) or "candle" not in a.confluence_list
+    df = make_ohlcv(n=700, seed=11, drift=0.001)
+    fn = FeatureCache(df, StrategyConfig())
+    fw = FeatureCache(df, StrategyConfig(weak_indicators=True))
+    assert fw.candidate.sum() >= fn.candidate.sum()  # RSI no longer filters candidates

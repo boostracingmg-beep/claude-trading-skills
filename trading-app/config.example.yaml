@@ -42,6 +42,7 @@ strategy:
   forex_ichimoku_filter: true  # forex: price above the Ichimoku cloud
   entry_mode: fib        # fib (default) | ema_cross | sma_cross (tested 2026-12: no clear gain)
   ema_confluence: false  # count EMA 12 > EMA 26 as one more confluence (max 10)
+  weak_indicators: true     # MACD, RSI, Bollinger = weak optional confluences (0.5 each)
   min_confluences: 5  # of 9; positive fundamentals count 2, strong fundamentals +1
 
 risk:

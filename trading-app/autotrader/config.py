@@ -47,6 +47,9 @@ class StrategyConfig:
     # Count "EMA 12 above EMA 26" as one more confluence (max 10).
     ema_confluence: bool = False
     cross_stop_atr: float = 3.0  # protective stop for cross entries
+    # MACD, RSI and Bollinger as WEAK, optional confluences (0.5 each, never a
+    # requirement): the confirmation needs only a bullish candle.
+    weak_indicators: bool = True  # user choice 2026-12-15 (slightly better out of sample)
 
 
 @dataclass
