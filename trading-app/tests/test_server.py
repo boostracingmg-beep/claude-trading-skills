@@ -70,3 +70,47 @@ def test_auto_run_schedule(tmp_path):
     assert not app.auto_tick(datetime(2026, 12, 14, 21, 0))  # once per day
     assert app.auto_tick(datetime(2026, 12, 15, 19, 0))
     assert "19:00" in app.schedule_text()
+
+
+def test_live_chart_endpoints(tmp_path):
+    import json
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    for i, s in enumerate(["AAA", "EURUSD=X"]):
+        make_ohlcv(n=700, seed=i + 2).rename_axis("date").to_csv(data_dir / f"{s}.csv")
+    cfg = AppConfig(
+        universe=["AAA", "EURUSD=X"],
+        data_dir="data",
+        strategy=StrategyConfig(use_fundamentals=False),
+        risk=RiskConfig(kill_switch_file="state/KILL"),
+    )
+    app = App(cfg, tmp_path, "csv")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        page = urllib.request.urlopen(url + "/chart?symbol=AAA", timeout=10).read().decode()
+        assert "Gráficos ao vivo" in page and "lightweight-charts" in page
+        js = urllib.request.urlopen(
+            url + "/static/lightweight-charts.standalone.production.js", timeout=10
+        )
+        assert js.status == 200
+        d = json.loads(
+            urllib.request.urlopen(url + "/api/chart?symbol=AAA&interval=1d", timeout=10).read()
+        )
+        assert len(d["candles"]) == 600 and d["sma_slow"] and d["rsi"] and d["macd_hist"]
+        assert d["analysis"]["technical"] is not None and d["ichimoku"] is None
+        fx = json.loads(
+            urllib.request.urlopen(url + "/api/chart?symbol=EURUSD%3DX", timeout=10).read()
+        )
+        assert fx["ichimoku"]["cloud_top"] and fx["kind"] == "Forex"
+        q = json.loads(urllib.request.urlopen(url + "/api/quote?symbol=AAA", timeout=10).read())
+        assert q["price"] > 0
+        try:
+            urllib.request.urlopen(url + "/api/chart?symbol=EVIL", timeout=10)
+            raise AssertionError("unknown symbol accepted")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
+    finally:
+        server.shutdown()

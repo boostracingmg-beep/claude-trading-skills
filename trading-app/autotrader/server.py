@@ -8,14 +8,15 @@ page refreshes itself while a job is running.
 from __future__ import annotations
 
 import html
+import json
 import secrets
 import threading
 import traceback
 import webbrowser
-from datetime import datetime
+from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from autotrader.assets import CRYPTO, LABELS_PT, asset_class
 from autotrader.config import AppConfig
@@ -45,6 +46,7 @@ class App:
         self.scan_rows: list[dict] = []
         self.last_run: dict | None = None
         self.last_backtest: Path | None = self._latest_report()
+        self._fund_cache: dict = {}
 
     @property
     def reports_dir(self) -> Path:
@@ -156,6 +158,58 @@ class App:
             f"aberto. Última execução automática: {last}."
         )
 
+    # ---------------------------------------------------------------- charts
+    STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+    def chart_symbols(self) -> list[str]:
+        held = list(self.engine.journal.load_positions())
+        return list(dict.fromkeys([*self.cfg.universe, *held]))
+
+    def _fund_cached(self, symbol: str):
+        key = (symbol, date.today().isoformat())
+        if key not in self._fund_cache:
+            try:
+                self._fund_cache[key] = (
+                    self.engine.fundamentals_fn(symbol, date.today())
+                    if self.cfg.strategy.use_fundamentals
+                    else None
+                )
+            except Exception as exc:  # never break the chart for a data hiccup
+                print(f"warning: fundamentals for {symbol}: {exc}")
+                self._fund_cache[key] = None
+        return self._fund_cache[key]
+
+    def chart_payload(self, symbol: str, interval: str) -> dict:
+        from autotrader.chartdata import INTERVALS, build_chart_payload
+
+        if symbol not in self.chart_symbols():
+            raise ValueError("ativo fora da lista do config.yaml")
+        if interval not in INTERVALS:
+            raise ValueError("período inválido")
+        provider = self.engine.provider
+        if interval == "1d":
+            df = provider.daily_live(symbol)
+        else:
+            yf_interval, period = INTERVALS[interval]
+            df = provider.intraday(symbol, yf_interval, period)
+        with self.lock:
+            pos = self.engine.journal.load_positions().get(symbol)
+            trades = self.engine.journal.rows("trades", 500)
+        return build_chart_payload(
+            symbol,
+            df,
+            self.cfg,
+            interval,
+            position=pos.to_dict() if pos else None,
+            trades=trades,
+            fundamental_score=self._fund_cached(symbol) if interval == "1d" else None,
+        )
+
+    def quote(self, symbol: str) -> dict:
+        if symbol not in self.chart_symbols():
+            raise ValueError("ativo fora da lista do config.yaml")
+        return self.engine.provider.quote(symbol)
+
     # ------------------------------------------------------------------ html
     def _form(self, action: str, label: str, cls: str = "action", confirm: str = "") -> str:
         onsubmit = f" onsubmit=\"return confirm('{confirm}')\"" if confirm else ""
@@ -177,6 +231,9 @@ class App:
         )
         out += self._form("/action/backtest", "📈 " + JOB_LABELS["backtest"])
         out += "</div>"
+        out += (
+            "<p><a class='link' href='/chart'>📊 Ver gráficos ao vivo com os indicadores →</a></p>"
+        )
         out += f"<p class='sub'>{html.escape(self.schedule_text())}</p>"
         if job["state"] == "running":
             out += (
@@ -203,7 +260,8 @@ class App:
                 sig = "<span class='pill ok'>COMPRA</span>" if r["is_signal"] else "—"
                 why = html.escape("; ".join(r.get("reasons", [])[:2]))
                 out += (
-                    f"<tr><td>{html.escape(r['symbol'])}</td>"
+                    f"<tr><td><a class='link' href='/chart?symbol={html.escape(r['symbol'])}'>"
+                    f"{html.escape(r['symbol'])}</a></td>"
                     f"<td>{LABELS_PT[asset_class(r['symbol'])]}</td><td>{r['score']}</td>"
                     f"<td>{_px(r.get('fundamental_score'))}</td><td>{r['technical_score']}</td>"
                     f"<td>{sig}</td>"
@@ -254,9 +312,38 @@ def make_handler(app: App):
             self.end_headers()
             self.wfile.write(data)
 
+        def _json(self, code: int, obj) -> None:
+            self._send(code, json.dumps(obj), "application/json; charset=utf-8")
+
         def do_GET(self):  # noqa: N802
-            if self.path in ("/", "/index.html"):
+            url = urlsplit(self.path)
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            if url.path in ("/", "/index.html"):
                 return self._send(200, app.page())
+            if url.path == "/chart":
+                from autotrader.chart_page import chart_html
+
+                syms = app.chart_symbols()
+                sym = q.get("symbol", syms[0] if syms else "")
+                return self._send(200, chart_html(syms, sym, q.get("interval", "1d")))
+            if url.path == "/api/chart":
+                try:
+                    return self._json(
+                        200, app.chart_payload(q.get("symbol", ""), q.get("interval", "1d"))
+                    )
+                except Exception as exc:
+                    return self._json(400, {"error": f"Não foi possível carregar: {exc}"})
+            if url.path == "/api/quote":
+                try:
+                    return self._json(200, app.quote(q.get("symbol", "")))
+                except Exception as exc:
+                    return self._json(400, {"error": str(exc)})
+            if url.path.startswith("/static/"):
+                name = Path(unquote(url.path[len("/static/") :])).name
+                target = App.STATIC_DIR / name
+                if target.suffix == ".js" and target.is_file():
+                    return self._send(200, target.read_bytes(), "text/javascript; charset=utf-8")
+                return self._send(404, "não encontrado")
             if self.path.startswith("/reports/"):
                 name = Path(unquote(self.path[len("/reports/") :])).name  # no path traversal
                 target = app.reports_dir / name

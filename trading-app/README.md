@@ -124,7 +124,16 @@ direito → Abrir). **Linux:** `./abrir-autotrader.sh`.
 
 No painel há três botões: **Analisar mercado agora** (só mostra os sinais, não
 envia ordens), **Executar ciclo do dia** (vende o que bateu stop/alvo e compra os
-novos sinais, em simulação) e **Backtest de 15 anos** (gera o relatório). Com o app aberto, o **ciclo do dia roda sozinho** às 19h (todos os dias se
+novos sinais, em simulação) e **Backtest de 15 anos** (gera o relatório). O link **📊 Ver gráficos ao vivo** (ou "Gráficos" no menu de baixo) abre o
+gráfico de qualquer ativo da lista com os indicadores da estratégia: candles,
+SMA50/SMA200, níveis de Fibonacci (zona 38,2–61,8% e alvo 127,2%), Ichimoku
+(forex), RSI, MACD, linhas de entrada/stop/alvo da posição aberta e as setas de
+compra e venda. O preço atualiza a cada 15 segundos (dados do Yahoo, que podem
+ter atraso) e dá para ver em diário, 1 hora ou 15 minutos. O sinal da estratégia
+vale só para o diário. Biblioteca de gráficos: TradingView Lightweight Charts™
+(grátis, Apache 2.0, já incluída na pasta).
+
+Com o app aberto, o **ciclo do dia roda sozinho** às 19h (todos os dias se
 houver cripto na lista; senão, de segunda a sexta)
 (horário do seu computador, depois do fechamento de Nova York; mude em
 `auto_run_time` no `config.yaml`). O botão

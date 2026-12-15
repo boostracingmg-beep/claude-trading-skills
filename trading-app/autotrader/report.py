@@ -102,7 +102,7 @@ def svg_lines(series: dict[str, pd.Series], height: int = 220, width: int = 900)
 
 def _page(title: str, subtitle: str, body: str, nav: bool = True) -> str:
     navbar = (
-        "<nav><a href='#painel'>Painel</a><a href='#posicoes'>Posições</a>"
+        "<nav><a href='#painel'>Painel</a><a href='/chart'>Gráficos</a><a href='#posicoes'>Posições</a>"
         "<a href='#sinais'>Sinais</a><a href='#historico'>Histórico</a></nav>"
         if nav
         else ""
