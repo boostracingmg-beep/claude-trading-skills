@@ -195,7 +195,8 @@ class App:
         if self.scan_rows:
             out += "<section class='card'><h2>Análise de agora</h2><div class='scroll'><table>"
             out += (
-                "<thead><tr><th>Ativo</th><th>Tipo</th><th>Score</th><th>Sinal</th><th>Preço</th>"
+                "<thead><tr><th>Ativo</th><th>Tipo</th><th>Score</th><th>Fund. (60%)</th>"
+                "<th>Gráfico (40%)</th><th>Sinal</th><th>Preço</th>"
                 "<th>Stop</th><th>Alvo</th><th>Motivo</th></tr></thead><tbody>"
             )
             for r in self.scan_rows:
@@ -203,11 +204,13 @@ class App:
                 why = html.escape("; ".join(r.get("reasons", [])[:2]))
                 out += (
                     f"<tr><td>{html.escape(r['symbol'])}</td>"
-                    f"<td>{LABELS_PT[asset_class(r['symbol'])]}</td><td>{r['score']}</td><td>{sig}</td>"
+                    f"<td>{LABELS_PT[asset_class(r['symbol'])]}</td><td>{r['score']}</td>"
+                    f"<td>{_px(r.get('fundamental_score'))}</td><td>{r['technical_score']}</td>"
+                    f"<td>{sig}</td>"
                     f"<td>{_px(r['close'])}</td><td>{_px(r.get('stop'))}</td>"
                     f"<td>{_px(r.get('target'))}</td><td class='wrap'>{why}</td></tr>"
                 )
-            out += "</tbody></table></div><p class='sub'>Analisar não envia ordens.</p></section>"
+            out += "</tbody></table></div><p class='sub'>Analisar não envia ordens. Score = 60% fundamentalista + 40% gráfico; compra só com fundamentos ≥ 50 e todos os filtros gráficos.</p></section>"
         return out
 
     def page(self) -> str:

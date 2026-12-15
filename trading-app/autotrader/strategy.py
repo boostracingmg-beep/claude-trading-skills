@@ -1,4 +1,9 @@
-"""Confluence strategy: trend + Fibonacci pullback + momentum (+ fundamentals).
+"""Confluence strategy: fundamentals (60%) + chart analysis (40%).
+
+Fundamentals: company quality + US macro for stocks, US liquidity for crypto,
+and the currency macro differential for forex (see macro.py). The chart part
+is trend + Fibonacci pullback + momentum. A trade needs every chart gate below
+AND a fundamental score at or above ``min_fundamental_score``.
 
 Long-only. A setup needs all of:
   * Trend: close > SMA(slow) and SMA(fast) > SMA(slow)
@@ -168,12 +173,18 @@ class ConfluenceStrategy:
             a.reasons.append("no bullish confirmation (candle/RSI)")
 
         a.technical_score = trend_pts + fib_pts + mom_pts
+        # Fundamentals weigh MORE than the chart (default 60% x 40%).
         if cfg.use_fundamentals and fundamental_score is not None:
-            a.score = 0.8 * a.technical_score + 0.2 * fundamental_score
+            w = cfg.fundamental_weight
+            a.score = w * fundamental_score + (1 - w) * a.technical_score
             if fundamental_score < cfg.min_fundamental_score:
-                a.reasons.append(f"fundamental score {fundamental_score} below minimum")
+                a.reasons.append(
+                    f"fundamental score {fundamental_score:.0f} below {cfg.min_fundamental_score:.0f}"
+                )
         else:
             a.score = a.technical_score
+            if cfg.use_fundamentals and cfg.require_fundamentals:
+                a.reasons.append("no fundamental data (required)")
 
         if a.fib is not None and a.atr and a.atr > 0:
             a.entry = a.close
@@ -198,11 +209,12 @@ class ConfluenceStrategy:
                 )
                 if not ichi_ok:
                     a.reasons.append("Ichimoku: price not above the cloud / Tenkan below Kijun")
-        fund_ok = (
-            not cfg.use_fundamentals
-            or fundamental_score is None
-            or fundamental_score >= cfg.min_fundamental_score
-        )
+        if not cfg.use_fundamentals:
+            fund_ok = True
+        elif fundamental_score is None:
+            fund_ok = not cfg.require_fundamentals
+        else:
+            fund_ok = fundamental_score >= cfg.min_fundamental_score
         rr_ok = a.reward_risk is not None and a.reward_risk >= min_rr
         if a.reward_risk is not None and not rr_ok:
             a.reasons.append(f"reward/risk {a.reward_risk:.2f} below {min_rr}")

@@ -30,9 +30,11 @@ strategy:
   trend_slow: 200
   target_extension: 1.272   # Fibonacci extension used as take-profit
   min_reward_risk: 1.5
-  min_score: 65
-  use_fundamentals: true    # live/paper only; ignored in backtests
-  min_fundamental_score: 40
+  min_score: 60
+  use_fundamentals: true
+  fundamental_weight: 0.6     # score = 60% fundamentals + 40% chart analysis
+  min_fundamental_score: 50   # 50 = neutral; below it, no buy
+  require_fundamentals: true  # no fundamental data -> no trade
   forex_min_reward_risk: 2.0   # forex needs at least 1:2
   forex_ichimoku_filter: true  # forex: price above the Ichimoku cloud
 

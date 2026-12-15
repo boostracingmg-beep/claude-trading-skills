@@ -1,8 +1,8 @@
-"""Fundamental quality score from free Yahoo Finance data.
+"""Fundamental scores: company quality (Yahoo) combined with macro (FRED).
 
-Point-in-time fundamentals are not available for free, so the backtest does
-NOT use this score (it would leak today's data into the past). It is used as
-a live/paper filter on the current universe only.
+Company fundamentals are only available as of today for free, so the
+backtest uses the macro part alone (which is point-in-time via publication
+lags); live/paper runs blend both for stocks.
 """
 
 from __future__ import annotations
@@ -95,3 +95,34 @@ def fetch_fundamentals(symbol: str) -> Fundamentals:
         profit_margin=num("profitMargins"),
         free_cash_flow=num("freeCashflow"),
     )
+
+
+STOCK_COMPANY_WEIGHT = 0.6  # stocks: 60% company quality, 40% US macro
+
+
+def combine_fundamentals(symbol: str, company: float | None, macro: float | None) -> float | None:
+    """Stocks blend company and macro; crypto and forex use macro only."""
+    from autotrader.assets import STOCK, asset_class
+
+    if asset_class(symbol) != STOCK:
+        return macro
+    if company is not None and macro is not None:
+        return round(STOCK_COMPANY_WEIGHT * company + (1 - STOCK_COMPANY_WEIGHT) * macro, 1)
+    return company if company is not None else macro
+
+
+def make_fundamentals_fn(macro_model, company_fn=None):
+    """Callable(symbol, as_of) -> combined fundamental score (or None)."""
+    from autotrader.assets import STOCK, asset_class
+
+    company_fn = company_fn or (lambda s: score_fundamentals(fetch_fundamentals(s))[0])
+
+    def fn(symbol: str, as_of=None):
+        from datetime import date as _date
+
+        as_of = as_of or _date.today()
+        macro = macro_model.score_for(symbol, as_of).score if macro_model else None
+        company = company_fn(symbol) if asset_class(symbol) == STOCK else None
+        return combine_fundamentals(symbol, company, macro)
+
+    return fn

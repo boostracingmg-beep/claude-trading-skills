@@ -117,13 +117,42 @@ class Backtester:
         self.slip = cfg.broker.slippage_bps / 10_000
         self.comm = cfg.broker.commission_per_share
 
+    def _fundamental_series(self, data, macro) -> tuple[dict[str, pd.Series], list[str]]:
+        """Point-in-time macro score per symbol (company data is not point-in-time)."""
+        out: dict[str, pd.Series] = {}
+        missing: list[str] = []
+        if not self.cfg.strategy.use_fundamentals:
+            return out, missing
+        for sym, df in data.items():
+            s = (
+                macro.monthly_series(sym, df.index[0].date(), df.index[-1].date())
+                if macro is not None
+                else pd.Series(dtype="float64")
+            )
+            if len(s):
+                out[sym] = s
+            else:
+                missing.append(sym)
+        return out, missing
+
+    @staticmethod
+    def _asof(series: pd.Series | None, day) -> float | None:
+        if series is None:
+            return None
+        pos = series.index.searchsorted(day, side="right") - 1
+        return float(series.iloc[pos]) if pos >= 0 else None
+
     def run(
-        self, data: dict[str, pd.DataFrame], benchmark: pd.DataFrame | None = None
+        self,
+        data: dict[str, pd.DataFrame],
+        benchmark: pd.DataFrame | None = None,
+        macro=None,
     ) -> BacktestResult:
         data = {s: df for s, df in data.items() if len(df) > self.strategy.warmup}
         if not data:
             raise ValueError("no symbol has enough history for the strategy warm-up")
         feats = {s: FeatureCache(df, self.cfg.strategy) for s, df in data.items()}
+        fund, fund_missing = self._fundamental_series(data, macro)
         pos_index = {s: {d: i for i, d in enumerate(df.index)} for s, df in data.items()}
         calendar = sorted(set().union(*[df.index for df in data.values()]))
 
@@ -224,7 +253,9 @@ class Backtester:
                     i = pos_index[sym].get(day)
                     if i is None or i + 1 < self.strategy.warmup:
                         continue
-                    a = self.strategy.analyze(sym, df, None, feats[sym], i)
+                    a = self.strategy.analyze(
+                        sym, df, self._asof(fund.get(sym), day), feats[sym], i
+                    )
                     if a.is_signal:
                         cands.append(a)
                 cands.sort(key=lambda a: a.score, reverse=True)
@@ -288,10 +319,18 @@ class Backtester:
             )
         warnings = [
             "Survivorship bias: the universe is today's symbols.",
-            "Fundamentals ignored in the backtest (no free point-in-time data).",
+            "Fundamentals in the backtest = macro only (FRED, with publication lag; today's "
+            "revised values). Company fundamentals are not point-in-time and are left out.",
             "Daily bars: intrabar order unknown; stop assumed to fill before target.",
             "Past results do not guarantee future profits.",
         ]
+        if fund_missing:
+            req = self.cfg.strategy.require_fundamentals
+            warnings.append(
+                "No fundamental data for: "
+                + ", ".join(fund_missing)
+                + (" (these could not trade)." if req else " (chart-only for these).")
+            )
         if metrics.get("years", 0) < 14.5:
             warnings.append(
                 f"Only {metrics.get('years')} years of data were available (target: 15)."

@@ -25,7 +25,7 @@ def _pullback_series():
 
 def test_signal_on_fib_pullback():
     cfg = StrategyConfig(rsi_min=20, rsi_max=80, min_reward_risk=1.0, min_score=50)
-    a = ConfluenceStrategy(cfg).analyze("TEST", _pullback_series())
+    a = ConfluenceStrategy(cfg).analyze("TEST", _pullback_series(), fundamental_score=70)
     assert a.trend_ok, a.reasons
     assert a.fib_ok, a.reasons
     assert a.stop < a.entry < a.target
@@ -50,3 +50,16 @@ def test_fundamental_filter_blocks_signal():
 def test_short_history_is_not_signal(ohlcv):
     a = ConfluenceStrategy().analyze("X", ohlcv.iloc[:50])
     assert not a.is_signal and "not enough history" in a.reasons
+
+
+def test_fundamentals_weigh_more_than_chart():
+    cfg = StrategyConfig(rsi_min=20, rsi_max=80, min_reward_risk=1.0, min_score=50)
+    a = ConfluenceStrategy(cfg).analyze("TEST", _pullback_series(), fundamental_score=70)
+    assert a.score == 0.6 * 70 + 0.4 * a.technical_score
+
+
+def test_missing_fundamentals_block_when_required():
+    cfg = StrategyConfig(rsi_min=20, rsi_max=80, min_reward_risk=1.0, min_score=50)
+    assert not ConfluenceStrategy(cfg).analyze("TEST", _pullback_series()).is_signal
+    cfg.require_fundamentals = False
+    assert ConfluenceStrategy(cfg).analyze("TEST", _pullback_series()).is_signal

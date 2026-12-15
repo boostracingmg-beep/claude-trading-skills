@@ -62,7 +62,7 @@ def run_backtest(
         except Exception as exc:
             print(f"warning: benchmark unavailable: {exc}", file=sys.stderr)
     bt = Backtester(cfg)
-    result = bt.run(data, bench)
+    result = bt.run(data, bench, macro=make_macro(cfg, base))
     out = base / (output_dir or "reports")
     out.mkdir(parents=True, exist_ok=True)
     stem = f"autotrader_backtest_{end.isoformat()}"
@@ -108,11 +108,12 @@ def cmd_backtest(cfg: AppConfig, args, base: Path) -> int:
 
 def run_scan(cfg: AppConfig, base: Path, source: str, symbols=None, fundamentals: bool = True):
     from autotrader.data import make_provider
-    from autotrader.fundamentals import fetch_fundamentals, score_fundamentals
+    from autotrader.fundamentals import make_fundamentals_fn
     from autotrader.strategy import ConfluenceStrategy
 
     provider = make_provider(base / cfg.data_dir, source)
     strategy = ConfluenceStrategy(cfg.strategy)
+    fund_fn = make_fundamentals_fn(make_macro(cfg, base)) if fundamentals else None
     rows = []
     for s in [x.upper() for x in (symbols or cfg.universe)]:
         try:
@@ -121,8 +122,8 @@ def run_scan(cfg: AppConfig, base: Path, source: str, symbols=None, fundamentals
             print(f"warning: {s}: {exc}", file=sys.stderr)
             continue
         fscore = None
-        if cfg.strategy.use_fundamentals and fundamentals:
-            fscore = score_fundamentals(fetch_fundamentals(s))[0]
+        if cfg.strategy.use_fundamentals and fund_fn:
+            fscore = fund_fn(s)
         rows.append(strategy.analyze(s, df, fscore).to_dict())
     rows.sort(key=lambda r: r["score"], reverse=True)
     return rows
@@ -134,6 +135,15 @@ def cmd_scan(cfg: AppConfig, args, base: Path) -> int:
     return 0
 
 
+def make_macro(cfg: AppConfig, base: Path):
+    """Macro model on free FRED data, cached under <state_dir>/macro."""
+    if not cfg.strategy.use_fundamentals:
+        return None
+    from autotrader.macro import FredProvider, MacroModel
+
+    return MacroModel(FredProvider(base / cfg.state_dir / "macro"))
+
+
 def make_engine(cfg: AppConfig, base: Path, source: str):
     from autotrader.brokers import make_broker
     from autotrader.data import make_provider
@@ -143,7 +153,16 @@ def make_engine(cfg: AppConfig, base: Path, source: str):
     broker = make_broker(cfg, base)
     journal = Journal(base / cfg.journal_path)
     guard = _guard(cfg, base)
-    return TradingEngine(cfg, broker, make_provider(base / cfg.data_dir, source), journal, guard)
+    from autotrader.fundamentals import make_fundamentals_fn
+
+    return TradingEngine(
+        cfg,
+        broker,
+        make_provider(base / cfg.data_dir, source),
+        journal,
+        guard,
+        fundamentals_fn=make_fundamentals_fn(make_macro(cfg, base)),
+    )
 
 
 def cmd_run(cfg: AppConfig, args, base: Path) -> int:

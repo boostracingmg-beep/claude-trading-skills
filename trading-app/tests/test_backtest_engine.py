@@ -14,7 +14,9 @@ from synthetic import make_ohlcv
 def _cfg(tmp_path=None):
     return AppConfig(
         universe=["A", "B", "C"],
-        strategy=StrategyConfig(min_score=50, min_reward_risk=1.0, rsi_min=25, rsi_max=80),
+        strategy=StrategyConfig(
+            min_score=50, min_reward_risk=1.0, rsi_min=25, rsi_max=80, use_fundamentals=False
+        ),
         risk=RiskConfig(
             kill_switch_file=str((tmp_path or "") and tmp_path / "KILL") or "state/KILL"
         ),
@@ -64,7 +66,7 @@ def test_engine_cycle_paper_and_kill_switch(tmp_path):
     journal = Journal(tmp_path / "j.sqlite")
     guard = RiskGuard(cfg.risk, tmp_path / "risk.json", base_dir=tmp_path)
     eng = TradingEngine(
-        cfg, broker, DictProvider(data), journal, guard, fundamentals_fn=lambda s: None
+        cfg, broker, DictProvider(data), journal, guard, fundamentals_fn=lambda s, d=None: None
     )
     days = data["A"].index[700:900]
     entries = 0

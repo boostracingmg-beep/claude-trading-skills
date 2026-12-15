@@ -39,13 +39,14 @@ dados (Yahoo) → análise → sinal → risco/tamanho → execução → gestã
                  ├ tendência SMA50/200 ├ 1% de risco   ├ paper local ├ stop / alvo
                  ├ Fibonacci 38,2–61,8% ├ limites duros ├ Alpaca     ├ break-even em 1R
                  ├ RSI, MACD, ATR      ├ circuit breaker│ (bracket)  ├ trailing ATR
-                 └ fundamentos (ao vivo)└ kill switch   │            └ saída por tempo
+                 └ fundamentos 60%     └ kill switch   │            └ saída por tempo
 ```
 
 | Etapa | Módulo | Origem no repositório |
 |---|---|---|
 | Indicadores e Fibonacci | `autotrader/indicators.py`, `fibonacci.py` | technical-analyst, backtesting-trading-strategies |
-| Fundamentos (P/L, ROE, dívida, crescimento, margem, FCF) | `fundamentals.py` | us-stock-analysis, value screeners |
+| Fundamentos de empresa (P/L, ROE, dívida, crescimento, margem, FCF) | `fundamentals.py` | us-stock-analysis, value screeners |
+| Macro por moeda (NFP, CPI, juros, PIB, emprego) | `macro.py` | forex-fundamentals-reference |
 | Sinal de confluência | `strategy.py` | edge/VCP/PEAD (conceito de setups) |
 | Tamanho da posição | `risk.py` | position-sizer |
 | Circuit breaker, kill switch, limites | `risk.py` | drawdown-circuit-breaker, llm-trading-agent-security |
@@ -57,8 +58,24 @@ dados (Yahoo) → análise → sinal → risco/tamanho → execução → gestã
 
 ### Regra de entrada (compra, só comprado)
 
-Todas precisam ser verdadeiras no fechamento do dia:
+**Peso: análise fundamentalista 60% e análise gráfica 40%.**
+`score = 0,6 × fundamentalista + 0,4 × gráfico` (ajuste em `fundamental_weight`).
 
+| Mercado | O que forma a nota fundamentalista (0–100, 50 = neutro) |
+|---|---|
+| Ações | 60% qualidade da empresa (P/L, ROE, dívida, crescimento, margem, FCF) + 40% macro dos EUA (crescimento, emprego, inflação cedendo, juros caindo) |
+| Cripto | Liquidez em dólar: juros do Fed caindo (45%), inflação cedendo (25%), crescimento (15%), dólar fraco (15%) |
+| Forex (XXXUSD) | Diferencial macro entre as duas moedas: juros (35%), inflação (25%), crescimento (20%), emprego (20%) de cada uma |
+
+Os indicadores de cada moeda seguem a skill *forex-fundamentals-reference*: para o
+USD, payroll (NFP), CPI, juros do Fed, vendas no varejo, produção industrial e
+desemprego; para EUR, GBP, AUD e NZD, juros do banco central, CPI, PIB e
+desemprego. Os dados vêm do FRED (Federal Reserve de St. Louis), grátis e sem
+chave. Moedas sem dados configurados (JPY, CHF, CAD) ficam sem nota e não operam.
+
+Todas as condições abaixo precisam ser verdadeiras no fechamento do dia:
+
+0. **Fundamentos:** nota fundamentalista ≥ 50. Sem dado fundamentalista, não compra.
 1. **Tendência:** preço acima da SMA200 e SMA50 acima da SMA200.
 2. **Fibonacci:** a última perna (60 pregões) é de alta; o candle tocou a zona
    de 38,2%–61,8% de retração e fechou acima de 61,8%.
@@ -66,8 +83,8 @@ Todas precisam ser verdadeiras no fechamento do dia:
    RSI entre 35 e 70.
 4. **Relação ganho/risco** de pelo menos 1,5, com stop abaixo de 78,6% (menos
    meio ATR) e alvo na extensão de 127,2%.
-5. **Score** ≥ 65 (tendência 35 + Fibonacci 35 + momento 30; nas operações
-   reais os fundamentos pesam 20%). Fundamentos fracos (< 40) bloqueiam a compra.
+5. **Score combinado** ≥ 60 (a parte gráfica soma tendência 35 + Fibonacci 35 +
+   momento 30).
 
 ### Saída
 
@@ -188,8 +205,11 @@ Só depois de meses de paper com resultados consistentes. Exige as três travas:
 
 - **Viés de sobrevivência:** a lista atual de ações sobreviveu; perdedoras que
   saíram da bolsa não aparecem.
-- **Fundamentos não entram no backtest**, porque dados históricos "no ponto do
-  tempo" não são gratuitos; usar os de hoje no passado seria trapaça.
+- **No backtest, a parte fundamentalista é só a macro** (FRED), e cada dado só é
+  usado depois da data em que teria sido publicado (≈45 dias para mensais, ≈100
+  para trimestrais). O FRED guarda os valores já revisados, o que deixa um viés
+  pequeno. Os dados de empresa (P/L, ROE...) só existem "de hoje" de graça, por
+  isso ficam de fora do backtest.
 - Barras diárias não mostram a ordem dentro do dia: se stop e alvo são tocados
   no mesmo candle, o backtest assume o stop (pessimista).
 - Sinal no fechamento, execução na abertura do dia seguinte, com slippage.

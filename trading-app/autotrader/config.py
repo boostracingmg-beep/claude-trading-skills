@@ -28,9 +28,12 @@ class StrategyConfig:
     stop_atr_buffer: float = 0.5
     target_extension: float = 1.272
     min_reward_risk: float = 1.5
-    min_score: float = 65.0
-    use_fundamentals: bool = True  # stocks only
-    min_fundamental_score: float = 40.0
+    min_score: float = 60.0
+    use_fundamentals: bool = True
+    # Fundamentals weigh more than the chart: score = w * fundamental + (1 - w) * technical.
+    fundamental_weight: float = 0.6
+    min_fundamental_score: float = 50.0  # 50 = neutral; below it no buy
+    require_fundamentals: bool = True  # no fundamental data -> no trade
     # Forex (guidance from the forex-trading-expert skill): R:R >= 2 and the
     # Ichimoku filter (price above the cloud, Tenkan >= Kijun).
     forex_min_reward_risk: float = 2.0
@@ -121,6 +124,8 @@ class AppConfig:
                 raise ConfigError(err)
         if self.broker.mode not in ("paper", "live"):
             raise ConfigError("broker.mode must be 'paper' or 'live'")
+        if not 0 <= self.strategy.fundamental_weight <= 1:
+            raise ConfigError("strategy.fundamental_weight must be between 0 and 1")
         if self.auto_run_time:
             try:
                 hh, mm = (int(x) for x in self.auto_run_time.split(":"))

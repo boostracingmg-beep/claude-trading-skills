@@ -15,10 +15,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from autotrader.assets import QTY_STEP, STOCK, asset_class
+from autotrader.assets import QTY_STEP, asset_class
 from autotrader.brokers.base import Broker
 from autotrader.config import AppConfig
-from autotrader.fundamentals import fetch_fundamentals, score_fundamentals
+from autotrader.fundamentals import make_fundamentals_fn
 from autotrader.journal import Journal
 from autotrader.positions import ManagedPosition, evaluate_bar, ratchet_stop
 from autotrader.risk import RiskGuard, size_position
@@ -52,9 +52,7 @@ class TradingEngine:
         self.journal = journal
         self.guard = guard
         self.strategy = ConfluenceStrategy(cfg.strategy)
-        self.fundamentals_fn = fundamentals_fn or (
-            lambda s: score_fundamentals(fetch_fundamentals(s))[0]
-        )
+        self.fundamentals_fn = fundamentals_fn or make_fundamentals_fn(None)
 
     @property
     def _processed_path(self) -> Path:
@@ -177,8 +175,8 @@ class TradingEngine:
                 self.journal.event(f"{sym}: last bar {bar_date} is stale; skipped", "warning")
                 continue
             fscore = None
-            if self.cfg.strategy.use_fundamentals and asset_class(sym) == STOCK:
-                fscore = self.fundamentals_fn(sym)
+            if self.cfg.strategy.use_fundamentals:
+                fscore = self.fundamentals_fn(sym, today)
             a = self.strategy.analyze(sym, df, fundamental_score=fscore)
             report.analyses.append(a.to_dict())
             self.journal.signal(a.to_dict())
