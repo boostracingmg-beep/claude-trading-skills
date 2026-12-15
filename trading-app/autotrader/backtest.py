@@ -21,7 +21,7 @@ import pandas as pd
 from autotrader.assets import QTY_STEP, asset_class
 from autotrader.config import AppConfig
 from autotrader.positions import ManagedPosition, evaluate_bar, ratchet_stop
-from autotrader.risk import size_position
+from autotrader.risk import confluence_multiplier, size_position
 from autotrader.strategy import ConfluenceStrategy, FeatureCache
 
 
@@ -35,6 +35,7 @@ class ClosedTrade:
     exit_price: float
     reason: str
     initial_risk: float
+    confluences: int = 0
 
     @property
     def pnl(self) -> float:
@@ -55,6 +56,7 @@ class ClosedTrade:
             "reason": self.reason,
             "pnl": round(self.pnl, 2),
             "r_multiple": round(self.r_multiple, 2),
+            "confluences": self.confluences,
         }
 
 
@@ -67,6 +69,7 @@ class BacktestResult:
     yearly: dict = field(default_factory=dict)
     periods: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    by_confluence: list[dict] = field(default_factory=list)
 
 
 def compute_metrics(equity: pd.Series, trades: list[ClosedTrade], exposure: float) -> dict:
@@ -179,6 +182,7 @@ class Backtester:
                 equity = cash + sum(
                     p.qty * last_close.get(s, p.entry_price) for s, p in open_pos.items()
                 )
+                mult = confluence_multiplier(self.cfg.risk, a.confluences, a.fundamentals_counted)
                 qty = size_position(
                     equity,
                     fill,
@@ -186,6 +190,7 @@ class Backtester:
                     self.cfg.risk,
                     buying_power=cash,
                     step=QTY_STEP[asset_class(a.symbol)],
+                    risk_multiplier=mult,
                 )
                 if qty <= 0:
                     continue
@@ -199,6 +204,7 @@ class Backtester:
                     target=a.target,
                     initial_stop=a.stop,
                     highest_close=fill,
+                    confluences=a.confluences,
                 )
             pending = []
 
@@ -224,6 +230,7 @@ class Backtester:
                             px,
                             dec.reason,
                             pos.initial_risk,
+                            pos.confluences,
                         )
                     )
                     del open_pos[sym]
@@ -257,7 +264,7 @@ class Backtester:
                     )
                     if a.is_signal:
                         cands.append(a)
-                cands.sort(key=lambda a: a.score, reverse=True)
+                cands.sort(key=lambda a: (a.confluences, a.score), reverse=True)
                 pending = cands[:slots]
 
         # Close anything still open at the last close (for reporting).
@@ -274,6 +281,7 @@ class Backtester:
                     px,
                     "end_of_test",
                     pos.initial_risk,
+                    pos.confluences,
                 )
             )
 
@@ -336,4 +344,19 @@ class Backtester:
             )
         if len(trades) < 30:
             warnings.append(f"Only {len(trades)} trades: too few for statistical confidence.")
-        return BacktestResult(equity, trades, metrics, bench, yearly, periods, warnings)
+        by_conf = []
+        for n in sorted({t.confluences for t in trades}):
+            group = [t for t in trades if t.confluences == n]
+            wins = [t for t in group if t.pnl > 0]
+            by_conf.append(
+                {
+                    "confluences": n,
+                    "trades": len(group),
+                    "win_rate_pct": round(100 * len(wins) / len(group), 1),
+                    "avg_r": round(sum(t.r_multiple for t in group) / len(group), 2),
+                    "pnl": round(sum(t.pnl for t in group), 2),
+                }
+            )
+        return BacktestResult(
+            equity, trades, metrics, bench, yearly, periods, warnings, by_confluence=by_conf
+        )

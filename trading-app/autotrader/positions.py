@@ -28,6 +28,7 @@ class ManagedPosition:
     highest_close: float
     bars_held: int = 0
     last_bar: str = ""  # date of the last bar already processed
+    confluences: int = 0  # confluence count at entry (decides the size)
 
     @property
     def initial_risk(self) -> float:

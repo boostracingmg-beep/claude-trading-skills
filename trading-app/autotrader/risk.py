@@ -22,6 +22,7 @@ def size_position(
     cfg: RiskConfig,
     buying_power: float | None = None,
     step: float = 1.0,
+    risk_multiplier: float = 1.0,
 ) -> float:
     """Quantity (multiple of ``step``) so a stop-out loses ~risk_per_trade_pct of equity.
 
@@ -29,7 +30,8 @@ def size_position(
     """
     if equity <= 0 or entry <= 0 or stop <= 0 or stop >= entry:
         return 0
-    risk_dollars = equity * cfg.risk_per_trade_pct / 100
+    risk_pct = min(cfg.risk_per_trade_pct * max(risk_multiplier, 0.0), cfg.max_risk_per_trade_pct)
+    risk_dollars = equity * risk_pct / 100
     qty = risk_dollars / (entry - stop)
     caps = [
         equity * cfg.max_position_pct / 100,
@@ -42,6 +44,22 @@ def size_position(
     units = math.floor(qty / step + 1e-9)
     out = round(units * step, 6)
     return int(out) if step >= 1 else out
+
+
+def confluence_multiplier(cfg: RiskConfig, confluences: int, counted: bool = True) -> float:
+    """Risk multiplier for a confluence count: the highest table row <= count.
+
+    Below the lowest row -> 0 (no trade). Without fundamentals the count is not
+    comparable, so the base risk (1.0) is used.
+    """
+    if not counted:
+        return 1.0
+    rows = sorted((int(k), float(v)) for k, v in cfg.confluence_risk_multipliers.items())
+    mult = 0.0
+    for count, value in rows:
+        if confluences >= count:
+            mult = value
+    return mult
 
 
 @dataclass

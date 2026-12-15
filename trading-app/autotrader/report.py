@@ -190,6 +190,23 @@ def backtest_html(result, symbols: list[str], strategy_name: str) -> str:
         )
         + "</section>"
     )
+    body += (
+        "<section class='card'><h2>Resultado por número de confluências</h2>"
+        + _table(
+            getattr(result, "by_confluence", []),
+            [
+                ("confluences", "Confluências"),
+                ("trades", "Trades"),
+                ("win_rate_pct", "Acerto %"),
+                ("avg_r", "R médio"),
+                ("pnl", "P&L $"),
+            ],
+            "Sem dados.",
+        )
+        + "<p class='sub'>Mais confluências = lote maior (dentro dos tetos). "
+        "Se as linhas com mais confluências não forem melhores, reduza a tabela no config.</p>"
+        + "</section>"
+    )
     trades = [t.to_dict() for t in result.trades][-300:][::-1]
     body += (
         "<section id='historico' class='card'><h2>Operações (últimas 300)</h2>"
@@ -202,6 +219,7 @@ def backtest_html(result, symbols: list[str], strategy_name: str) -> str:
                 ("exit_date", "Saída"),
                 ("exit_price", "Preço"),
                 ("reason", "Motivo"),
+                ("confluences", "Confl."),
                 ("pnl", "P&L $"),
                 ("r_multiple", "R"),
             ],
@@ -211,6 +229,77 @@ def backtest_html(result, symbols: list[str], strategy_name: str) -> str:
     )
     sub = f"{strategy_name} · {', '.join(symbols)} · {m.get('start')} → {m.get('end')}"
     return _page("Backtest", sub, body, nav=False)
+
+
+LIVE_JS = """
+(function(){const t=document.getElementById('livepos');if(!t)return;
+const nf=(v,d)=>v==null?'\u2014':Number(v).toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d});
+const sg=(v,d,suf)=>v==null?'\u2014':(v>0?'+':'')+nf(v,d)+(suf||'');
+const cl=v=>v==null?'':(v>0?'up':(v<0?'down':''));
+function put(el,txt,c){if(!el)return;el.textContent=txt;el.className=c||'';}
+async function tick(){if(document.hidden)return;
+ try{const r=await fetch('/api/positions',{cache:'no-store'});if(!r.ok)return;const j=await r.json();
+ for(const p of j.rows){const tr=t.querySelector('tr[data-s="'+p.symbol+'"]');if(!tr)continue;
+  const q=k=>tr.querySelector('[data-k="'+k+'"]');const d=p.unit==='pips'?5:2;
+  put(q('price'),nf(p.price,d));put(q('pnl'),sg(p.pnl,2),cl(p.pnl));
+  put(q('pnl_pct'),sg(p.pnl_pct,2,'%'),cl(p.pnl_pct));
+  put(q('points'),p.points==null?'\u2014':sg(p.points,p.unit==='pips'?1:2)+' '+p.unit,cl(p.points));
+  put(q('r'),sg(p.r,2,'R'),cl(p.r));}
+ put(document.getElementById('livetotal'),sg(j.total_pnl,2),'v '+cl(j.total_pnl));
+ put(document.getElementById('livetotalpct'),j.equity_pct==null?'':sg(j.equity_pct,2,'% do patrim\u00f4nio'),'sub');
+ put(document.getElementById('liveupd'),'ao vivo \u00b7 '+new Date().toLocaleTimeString('pt-BR'),'sub');
+ }catch(e){}}
+tick();setInterval(tick,15000);document.addEventListener('visibilitychange',tick);})();
+"""
+
+
+def _positions_section(status: dict) -> str:
+    rows = status.get("positions", [])
+    out = "<section id='posicoes' class='card'><h2>Posições abertas</h2>"
+    if not rows:
+        return out + "<p class='sub'>Nenhuma posição aberta.</p></section>"
+    live = bool(status.get("interactive"))
+    if live:
+        out += (
+            "<div class='kpi'><div id='livetotal' class='v'>…</div>"
+            "<div class='l'>P/L aberto (atualiza a cada 15 s)</div>"
+            "<div id='livetotalpct' class='sub'></div></div>"
+        )
+    head = ["Ativo", "Tipo", "Confl.", "Qtd", "Entrada", "Preço agora", "P/L $", "P/L %"]
+    head += ["Pontos/pips", "R", "Stop", "Alvo", "Desde"]
+    out += "<div class='scroll'><table id='livepos'><thead><tr>"
+    out += "".join(f"<th>{h}</th>" for h in head) + "</tr></thead><tbody>"
+    for p in rows:
+        sym = _esc(p["symbol"])
+        dec = 5 if p.get("kind") == "Forex" else 2
+
+        def px(v, dec=dec):
+            return "—" if v is None else f"{v:,.{dec}f}"
+
+        conf = p.get("confluences") or "—"
+        cells = [
+            f"<td><a class='link' href='/chart?symbol={sym}'>{sym}</a></td>"
+            if live
+            else f"<td>{sym}</td>",
+            f"<td>{_esc(p.get('kind'))}</td>",
+            f"<td>{_esc(conf)}</td>",
+            f"<td>{_esc(p.get('qty'))}</td>",
+            f"<td>{px(p.get('entry_price'))}</td>",
+        ]
+        cells += [
+            f"<td data-k='{k}'>{'…' if live else '—'}</td>"
+            for k in ("price", "pnl", "pnl_pct", "points", "r")
+        ]
+        cells += [
+            f"<td>{px(p.get('stop'))}</td>",
+            f"<td>{px(p.get('target'))}</td>",
+            f"<td>{_esc(p.get('entry_date'))}</td>",
+        ]
+        out += f"<tr data-s='{sym}'>" + "".join(cells) + "</tr>"
+    out += "</tbody></table></div><p id='liveupd' class='sub'></p>"
+    if live:
+        out += f"<script>{LIVE_JS}</script>"
+    return out + "</section>"
 
 
 def dashboard_html(status: dict, extra_top: str = "") -> str:
@@ -261,23 +350,7 @@ def dashboard_html(status: dict, extra_top: str = "") -> str:
         )
     breaker = status.get("breaker") or "ok"
     body += f"<p class='sub'>Circuit breaker: {_esc(breaker)}</p></section>"
-    body += (
-        "<section id='posicoes' class='card'><h2>Posições</h2>"
-        + _table(
-            status.get("positions", []),
-            [
-                ("symbol", "Ativo"),
-                ("kind", "Tipo"),
-                ("qty", "Qtd"),
-                ("entry_price", "Entrada"),
-                ("stop", "Stop"),
-                ("target", "Alvo"),
-                ("entry_date", "Desde"),
-            ],
-            "Nenhuma posição aberta.",
-        )
-        + "</section>"
-    )
+    body += _positions_section(status)
     body += (
         "<section id='sinais' class='card'><h2>Últimos sinais</h2>"
         + _table(
@@ -286,6 +359,7 @@ def dashboard_html(status: dict, extra_top: str = "") -> str:
                 ("symbol", "Ativo"),
                 ("date", "Data"),
                 ("score", "Score"),
+                ("conf", "Confl."),
                 ("signal", "Sinal"),
                 ("entry", "Entrada"),
                 ("stop", "Stop"),
@@ -344,6 +418,7 @@ def collect_status(journal, guard, broker, mode_label: str) -> dict:
                 "symbol": p["symbol"],
                 "date": p["date"],
                 "score": p["score"],
+                "conf": f"{p.get('confluences', '—')}/{p.get('max_confluences', 9)}",
                 "signal": "COMPRA" if p["is_signal"] else "—",
                 "entry": p.get("entry"),
                 "stop": p.get("stop"),

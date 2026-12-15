@@ -38,11 +38,20 @@ class StrategyConfig:
     # Ichimoku filter (price above the cloud, Tenkan >= Kijun).
     forex_min_reward_risk: float = 2.0
     forex_ichimoku_filter: bool = True
+    # Decision by confluences (max 9; positive fundamentals count double, see strategy.py).
+    min_confluences: int = 5
 
 
 @dataclass
 class RiskConfig:
     risk_per_trade_pct: float = 1.0
+    # Risk per trade = risk_per_trade_pct x multiplier for the number of confluences
+    # (highest row <= count). Never above max_risk_per_trade_pct; position, notional
+    # and daily limits still apply on top.
+    confluence_risk_multipliers: dict = field(
+        default_factory=lambda: {5: 0.5, 6: 0.75, 7: 1.0, 8: 1.25, 9: 1.5}
+    )
+    max_risk_per_trade_pct: float = 2.0
     max_position_pct: float = 15.0
     max_open_positions: int = 6
     max_order_notional: float = 5_000.0
@@ -92,6 +101,8 @@ class AppConfig:
     journal_path: str = "state/journal.sqlite"
     # Local time (HH:MM) for the automatic daily cycle while the app is open; "" disables.
     auto_run_time: str = ""
+    # Re-run the backtest after each daily cycle (uses the data just downloaded).
+    daily_backtest: bool = True
     strategy: StrategyConfig = field(default_factory=StrategyConfig)
     risk: RiskConfig = field(default_factory=RiskConfig)
     exits: ExitConfig = field(default_factory=ExitConfig)
@@ -104,6 +115,21 @@ class AppConfig:
         r = self.risk
         if not 0 < r.risk_per_trade_pct <= 5:
             raise ConfigError("risk.risk_per_trade_pct must be in (0, 5]")
+        if not r.risk_per_trade_pct <= r.max_risk_per_trade_pct <= 5:
+            raise ConfigError(
+                "risk.max_risk_per_trade_pct must be between risk_per_trade_pct and 5"
+            )
+        table = r.confluence_risk_multipliers
+        if not isinstance(table, dict) or not table:
+            raise ConfigError("risk.confluence_risk_multipliers must map count -> multiplier")
+        try:
+            r.confluence_risk_multipliers = {int(k): float(v) for k, v in table.items()}
+        except (TypeError, ValueError) as exc:
+            raise ConfigError("risk.confluence_risk_multipliers: numbers only") from exc
+        if any(not 0 < v <= 2 for v in r.confluence_risk_multipliers.values()):
+            raise ConfigError("risk.confluence_risk_multipliers values must be in (0, 2]")
+        if not 1 <= self.strategy.min_confluences <= 9:
+            raise ConfigError("strategy.min_confluences must be between 1 and 9")
         if not 0 < r.max_position_pct <= 100:
             raise ConfigError("risk.max_position_pct must be in (0, 100]")
         if r.max_open_positions < 1:

@@ -113,7 +113,10 @@ function renderInfo(d) {
   if (a) {
     h += a.is_signal ? "<span class='pill ok'>SINAL DE COMPRA</span>" : "<span class='pill'>sem sinal</span>";
     h += ` &nbsp;Score <b>${fmt(a.score)}</b> · Fund. (60%) <b>${fmt(a.fundamental)}</b>` +
-         ` · Gráfico (40%) <b>${fmt(a.technical)}</b>`;
+         ` · Gráfico (40%) <b>${fmt(a.technical)}</b>` +
+         ` · Confluências <b>${a.confluences}/${a.max_confluences}</b>`;
+    if (a.confluence_list && a.confluence_list.length)
+      h += `<br><span class='sub'>${a.confluence_list.join(' · ')}</span>`;
     if (a.is_signal) h += `<br>Entrada ${fmt(a.entry)} · Stop ${fmt(a.stop)} · Alvo ${fmt(a.target)}`;
     else if (a.reasons.length) h += `<br><span class='sub'>${a.reasons.slice(0, 3).join(' · ')}</span>`;
   } else {

@@ -11,6 +11,10 @@ Long-only. A setup needs all of:
     retracement zone and closed back above the 61.8% level
   * Confirmation: bullish bar (close > open and close > previous close),
     RSI inside [rsi_min, rsi_max]
+  * Confluences >= ``min_confluences`` (of 9; positive fundamentals count 2,
+    strong fundamentals +1, trend, SMA200 rising, Fibonacci bounce,
+    candle+RSI, MACD rising and Ichimoku 1 each). The count also scales the
+    position size (risk.confluence_multiplier).
 Stop: below the 78.6% retracement (minus an ATR buffer).
 Target: Fibonacci extension of the swing (default 1.272).
 """
@@ -26,6 +30,31 @@ from autotrader import indicators as ind
 from autotrader.assets import FOREX, asset_class
 from autotrader.config import StrategyConfig
 from autotrader.fibonacci import FibLevels, Swing, fib_levels
+
+# Independent bullish confluences. Fundamentals weigh more: positive fundamentals
+# count as 2, strong fundamentals add 1 more. Total possible = 9.
+CONFLUENCE_WEIGHTS = {
+    "fundamentals_positive": 2,
+    "fundamentals_strong": 1,
+    "trend": 1,
+    "sma200_rising": 1,
+    "fibonacci_bounce": 1,
+    "candle_rsi": 1,
+    "macd_rising": 1,
+    "ichimoku": 1,
+}
+MAX_CONFLUENCES = sum(CONFLUENCE_WEIGHTS.values())
+STRONG_FUNDAMENTAL = 70.0
+CONFLUENCE_LABELS_PT = {
+    "fundamentals_positive": "Fundamentos positivos (x2)",
+    "fundamentals_strong": "Fundamentos fortes",
+    "trend": "Tendência de alta",
+    "sma200_rising": "SMA200 subindo",
+    "fibonacci_bounce": "Repique no Fibonacci",
+    "candle_rsi": "Candle + RSI",
+    "macd_rising": "MACD subindo",
+    "ichimoku": "Acima da nuvem Ichimoku",
+}
 
 
 @dataclass
@@ -48,6 +77,10 @@ class Analysis:
     reward_risk: float | None = None
     is_signal: bool = False
     reasons: list[str] = field(default_factory=list)
+    confluences: int = 0
+    max_confluences: int = MAX_CONFLUENCES
+    confluence_list: list[str] = field(default_factory=list)
+    fundamentals_counted: bool = True
 
     def to_dict(self) -> dict:
         return {
@@ -69,6 +102,9 @@ class Analysis:
             "is_signal": self.is_signal,
             "fib": None if self.fib is None else self.fib.to_dict(),
             "reasons": self.reasons,
+            "confluences": self.confluences,
+            "max_confluences": self.max_confluences,
+            "confluence_list": self.confluence_list,
         }
 
 
@@ -241,13 +277,36 @@ class ConfluenceStrategy:
             else:
                 a.reasons.append("invalid stop above entry")
 
+        # --- Confluences (decision criterion and size scaling, see risk.py)
+        macd_up = bool(not np.isnan(hist_now) and not np.isnan(hist_prev) and hist_now > hist_prev)
+        top = f.cloud_top[i]
+        above_cloud = bool(not np.isnan(top) and a.close > top and f.tenkan[i] >= f.kijun[i])
+        checks = {
+            "trend": a.trend_ok,
+            "sma200_rising": bool(f.ss[i] > f.ss[i - 20]),
+            "fibonacci_bounce": a.fib_ok,
+            "candle_rsi": a.confirm_ok,
+            "macd_rising": macd_up,
+            "ichimoku": above_cloud,
+        }
+        a.fundamentals_counted = bool(cfg.use_fundamentals)
+        if cfg.use_fundamentals and fundamental_score is not None:
+            checks["fundamentals_positive"] = fundamental_score >= cfg.min_fundamental_score
+            checks["fundamentals_strong"] = fundamental_score >= max(
+                STRONG_FUNDAMENTAL, cfg.min_fundamental_score
+            )
+        a.confluence_list = [k for k in CONFLUENCE_WEIGHTS if checks.get(k)]
+        a.confluences = sum(CONFLUENCE_WEIGHTS[k] for k in a.confluence_list)
+        conf_ok = (not a.fundamentals_counted) or a.confluences >= cfg.min_confluences
+        if not conf_ok:
+            a.reasons.append(f"{a.confluences} confluences below the minimum {cfg.min_confluences}")
+
         min_rr = cfg.min_reward_risk
         ichi_ok = True
         if asset_class(symbol) == FOREX:
             min_rr = max(min_rr, cfg.forex_min_reward_risk)
             if cfg.forex_ichimoku_filter:
-                top = f.cloud_top[i]
-                ichi_ok = bool(not np.isnan(top) and a.close > top and f.tenkan[i] >= f.kijun[i])
+                ichi_ok = above_cloud
                 if not ichi_ok:
                     a.reasons.append("Ichimoku: price not above the cloud / Tenkan below Kijun")
         if not cfg.use_fundamentals:
@@ -268,8 +327,12 @@ class ConfluenceStrategy:
             and a.confirm_ok
             and rr_ok
             and fund_ok
+            and conf_ok
             and a.score >= cfg.min_score
         )
         if a.is_signal:
-            a.reasons = ["BUY: trend + Fibonacci pullback + confirmation"]
+            a.reasons = [
+                f"BUY: {a.confluences}/{a.max_confluences} confluences "
+                "(trend + Fibonacci pullback + confirmation)"
+            ]
         return a

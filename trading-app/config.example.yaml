@@ -23,6 +23,7 @@ journal_path: state/journal.sqlite
 # While the app window is open, run the daily cycle automatically on weekdays
 # at this local time (after the New York close). Empty string disables.
 auto_run_time: "19:00"
+daily_backtest: true  # re-run the 15y backtest after each daily cycle
 
 strategy:
   swing_lookback: 60        # bars used to find the last swing for Fibonacci
@@ -37,9 +38,13 @@ strategy:
   require_fundamentals: true  # no fundamental data -> no trade
   forex_min_reward_risk: 2.0   # forex needs at least 1:2
   forex_ichimoku_filter: true  # forex: price above the Ichimoku cloud
+  min_confluences: 5  # of 9; positive fundamentals count 2, strong fundamentals +1
 
 risk:
-  risk_per_trade_pct: 1.0   # loss at the stop, % of equity
+  risk_per_trade_pct: 1.0   # base loss at the stop, % of equity
+  # Base risk x multiplier by number of confluences (more agreement -> bigger lot).
+  confluence_risk_multipliers: {5: 0.5, 6: 0.75, 7: 1.0, 8: 1.25, 9: 1.5}
+  max_risk_per_trade_pct: 2.0  # hard ceiling, whatever the table says
   max_position_pct: 15
   max_open_positions: 6
   max_order_notional: 5000  # hard cap per order, in USD

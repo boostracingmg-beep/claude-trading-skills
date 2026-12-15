@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from autotrader.config import AppConfig, ConfigError, load_config
@@ -25,6 +25,51 @@ def mode_label(cfg: AppConfig) -> str:
     if cfg.broker.name == "paper":
         return "SIMULAÇÃO LOCAL (paper)"
     return "ALPACA AO VIVO (dinheiro real)" if cfg.broker.mode == "live" else "ALPACA PAPER"
+
+
+BACKTEST_HISTORY_DAYS = 90
+
+
+def record_backtest(base: Path, cfg: AppConfig, html_path: Path, result) -> dict:
+    """Append today's backtest summary to state/backtest_history.json (one per day)."""
+    m = result.metrics
+    keys = (
+        "cagr_pct",
+        "benchmark_cagr_pct",
+        "max_drawdown_pct",
+        "sharpe",
+        "trades",
+        "win_rate_pct",
+        "profit_factor",
+        "start",
+        "end",
+    )
+    entry = {
+        "date": date.today().isoformat(),
+        "time": datetime.now().strftime("%H:%M"),
+        **{k: m.get(k) for k in keys},
+        "by_confluence": getattr(result, "by_confluence", []),
+        "report": html_path.name,
+    }
+    path = base / cfg.state_dir / "backtest_history.json"
+    try:
+        hist = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    except (ValueError, OSError):
+        hist = []
+    hist = [h for h in hist if h.get("date") != entry["date"]] + [entry]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(hist[-BACKTEST_HISTORY_DAYS:], indent=1, default=float), encoding="utf-8"
+    )
+    return entry
+
+
+def load_backtest_history(base: Path, cfg: AppConfig) -> list[dict]:
+    path = base / cfg.state_dir / "backtest_history.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    except (ValueError, OSError):
+        return []
 
 
 def run_backtest(
@@ -74,12 +119,14 @@ def run_backtest(
                 "yearly": result.yearly,
                 "periods": result.periods,
                 "warnings": result.warnings,
+                "by_confluence": result.by_confluence,
                 "trades": [t.to_dict() for t in result.trades],
             },
             indent=2,
         ),
         encoding="utf-8",
     )
+    record_backtest(base, cfg, html_path, result)
     return html_path, result
 
 
@@ -191,6 +238,9 @@ def cmd_run(cfg: AppConfig, args, base: Path) -> int:
         )
     )
     write_dashboard(cfg, base, engine)
+    if cfg.daily_backtest and not getattr(args, "no_backtest", False):
+        path, _result = run_backtest(cfg, base, args.source)
+        print(f"daily backtest: {path}")
     return 0
 
 
@@ -258,6 +308,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     r = sub.add_parser("run", help="one daily cycle: manage exits, then enter new trades")
     r.add_argument("--as-of", help="YYYY-MM-DD (default today)")
+    r.add_argument("--no-backtest", action="store_true", help="skip the daily backtest")
 
     sub.add_parser("dashboard", help="write state/dashboard.html")
 

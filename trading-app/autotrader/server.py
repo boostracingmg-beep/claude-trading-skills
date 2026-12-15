@@ -25,6 +25,7 @@ JOB_LABELS = {
     "scan": "Analisar mercado agora",
     "run": "Executar ciclo do dia",
     "backtest": "Backtest de 15 anos",
+    "daily": "Ciclo do dia + backtest",
 }
 
 
@@ -48,6 +49,7 @@ class App:
         self.last_backtest: Path | None = self._latest_report()
         self._fund_cache: dict = {}
         self._last_status: dict | None = None
+        self._last_live: tuple[list, float | None] = ([], None)
 
     @property
     def reports_dir(self) -> Path:
@@ -75,14 +77,14 @@ class App:
         return True
 
     def _run_job(self, name: str) -> None:
-        from autotrader.cli import run_backtest, run_scan, write_dashboard
+        from autotrader.cli import run_scan, write_dashboard
 
         try:
             if name == "scan":
                 self.scan_rows = run_scan(self.cfg, self.base, self.source)
                 n = sum(1 for r in self.scan_rows if r["is_signal"])
                 msg = f"{len(self.scan_rows)} ações analisadas, {n} com sinal de compra."
-            elif name == "run":
+            elif name in ("run", "daily"):
                 with self.lock:
                     rep = self.engine.run_once()
                     write_dashboard(self.cfg, self.base, self.engine)
@@ -96,21 +98,76 @@ class App:
                     f"Ciclo concluído: {len(rep.entries)} compra(s), {len(rep.exits)} venda(s)."
                     + (f" Parado: {rep.halted}" if rep.halted else "")
                 )
+                if name == "daily":
+                    self.job["message"] = msg + " Rodando o backtest diário…"
+                    try:
+                        msg += " " + self._backtest_job()
+                    except Exception as exc:  # the cycle already ran; report, don't hide it
+                        traceback.print_exc()
+                        msg += f" Backtest diário falhou: {exc}"
             elif name == "backtest":
-                path, result = run_backtest(self.cfg, self.base, self.source)
-                self.last_backtest = path
-                m = result.metrics
-                msg = (
-                    f"Backtest pronto: CAGR {m.get('cagr_pct')}% (benchmark "
-                    f"{m.get('benchmark_cagr_pct')}%), drawdown {m.get('max_drawdown_pct')}%, "
-                    f"{m.get('trades')} operações."
-                )
+                msg = self._backtest_job()
             else:
                 raise ValueError(name)
             self.job.update(state="done", message=msg)
         except Exception as exc:  # show the error on the page instead of crashing
             traceback.print_exc()
             self.job.update(state="error", message=f"Erro: {exc}")
+
+    def _backtest_job(self) -> str:
+        from autotrader.cli import run_backtest
+
+        path, result = run_backtest(self.cfg, self.base, self.source)
+        self.last_backtest = path
+        m = result.metrics
+        return (
+            f"Backtest pronto: CAGR {m.get('cagr_pct')}% (benchmark "
+            f"{m.get('benchmark_cagr_pct')}%), drawdown {m.get('max_drawdown_pct')}%, "
+            f"{m.get('trades')} operações."
+        )
+
+    def backtest_card(self) -> str:
+        """Daily backtest summary: today vs the previous run, so drift is visible."""
+        from autotrader.cli import load_backtest_history
+
+        hist = load_backtest_history(self.base, self.cfg)
+        out = "<section class='card'><h2>Backtest diário</h2>"
+        if not hist:
+            when = "depois do ciclo automático" if self.cfg.daily_backtest else "quando você pedir"
+            return out + f"<p class='sub'>Ainda não rodou. Roda {when}.</p></section>"
+        last, prev = hist[-1], (hist[-2] if len(hist) > 1 else None)
+        rows = [
+            ("CAGR", "cagr_pct", "%"),
+            ("CAGR benchmark", "benchmark_cagr_pct", "%"),
+            ("Drawdown máx.", "max_drawdown_pct", "%"),
+            ("Acerto", "win_rate_pct", "%"),
+            ("Profit factor", "profit_factor", ""),
+            ("Operações", "trades", ""),
+        ]
+        out += "<div class='scroll'><table><thead><tr><th></th><th>Hoje</th><th>Anterior</th>"
+        out += "<th>Variação</th></tr></thead><tbody>"
+        for label, key, suf in rows:
+            v, p = last.get(key), (prev or {}).get(key)
+            delta = ""
+            if isinstance(v, (int, float)) and isinstance(p, (int, float)):
+                d = v - p
+                if key == "trades":
+                    cls, delta = "", f"{d:+d}"
+                else:
+                    cls = "up" if d > 0 else ("down" if d < 0 else "")
+                    delta = f"<span class='{cls}'>{d:+.2f}</span>"
+            fv = "—" if v is None else f"{v}{suf}"
+            fp = "—" if p is None else f"{p}{suf}"
+            out += f"<tr><td>{label}</td><td>{fv}</td><td>{fp}</td><td>{delta}</td></tr>"
+        out += "</tbody></table></div>"
+        out += (
+            f"<p class='sub'>Último: {html.escape(str(last.get('date')))} às "
+            f"{html.escape(str(last.get('time')))} · período {html.escape(str(last.get('start')))}"
+            f" → {html.escape(str(last.get('end')))}. "
+            f"<a class='link' href='/reports/{html.escape(last.get('report', ''))}' "
+            "target='_blank'>Abrir relatório →</a></p>"
+        )
+        return out + "</section>"
 
     # ------------------------------------------------------------- scheduler
     @property
@@ -132,7 +189,8 @@ class App:
 
     def auto_tick(self, now: datetime | None = None) -> bool:
         now = now or datetime.now()
-        if self.auto_run_due(now) and self.start_job("run"):
+        job = "daily" if self.cfg.daily_backtest else "run"
+        if self.auto_run_due(now) and self.start_job(job):
             self._auto_state.parent.mkdir(parents=True, exist_ok=True)
             self._auto_state.write_text(now.date().isoformat())
             return True
@@ -156,7 +214,8 @@ class App:
         )
         return (
             f"Ciclo automático: {days} às {self.cfg.auto_run_time}, enquanto o app estiver "
-            f"aberto. Última execução automática: {last}."
+            f"aberto{', seguido do backtest' if self.cfg.daily_backtest else ''}. "
+            f"Última execução automática: {last}."
         )
 
     # ---------------------------------------------------------------- charts
@@ -210,6 +269,25 @@ class App:
             fundamental_score=self._fund_cached(symbol) if interval == "1d" else None,
         )
 
+    def live_pnl(self) -> dict:
+        """Open positions marked to the latest quotes (15 s cache per symbol)."""
+        from autotrader.data import parallel_map
+        from autotrader.livepnl import live_positions
+
+        if self.lock.acquire(timeout=0.3):  # never wait for a running cycle
+            try:
+                pos = [p.to_dict() for p in self.engine.journal.load_positions().values()]
+                equity = self.engine.broker.get_account().equity
+                self._last_live = (pos, equity)
+            finally:
+                self.lock.release()
+        else:
+            pos, equity = self._last_live
+        quotes, _errors = parallel_map(
+            lambda s: self.engine.provider.quote(s)["price"], [p["symbol"] for p in pos]
+        )
+        return live_positions(pos, quotes, equity)
+
     def quote(self, symbol: str) -> dict:
         if symbol not in self.chart_symbols():
             raise ValueError("ativo fora da lista do config.yaml")
@@ -257,7 +335,7 @@ class App:
         if self.scan_rows:
             out += "<section class='card'><h2>Análise de agora</h2><div class='scroll'><table>"
             out += (
-                "<thead><tr><th>Ativo</th><th>Tipo</th><th>Score</th><th>Fund. (60%)</th>"
+                "<thead><tr><th>Ativo</th><th>Tipo</th><th>Score</th><th>Confl.</th><th>Fund. (60%)</th>"
                 "<th>Gráfico (40%)</th><th>Sinal</th><th>Preço</th>"
                 "<th>Stop</th><th>Alvo</th><th>Motivo</th></tr></thead><tbody>"
             )
@@ -268,12 +346,14 @@ class App:
                     f"<tr><td><a class='link' href='/chart?symbol={html.escape(r['symbol'])}'>"
                     f"{html.escape(r['symbol'])}</a></td>"
                     f"<td>{LABELS_PT[asset_class(r['symbol'])]}</td><td>{r['score']}</td>"
+                    f"<td title='{html.escape(', '.join(r.get('confluence_list', [])))}'>"
+                    f"{r.get('confluences', '—')}/{r.get('max_confluences', 9)}</td>"
                     f"<td>{_px(r.get('fundamental_score'))}</td><td>{r['technical_score']}</td>"
                     f"<td>{sig}</td>"
                     f"<td>{_px(r['close'])}</td><td>{_px(r.get('stop'))}</td>"
                     f"<td>{_px(r.get('target'))}</td><td class='wrap'>{why}</td></tr>"
                 )
-            out += "</tbody></table></div><p class='sub'>Analisar não envia ordens. Score = 60% fundamentalista + 40% gráfico; compra só com fundamentos ≥ 50 e todos os filtros gráficos.</p></section>"
+            out += "</tbody></table></div><p class='sub'>Analisar não envia ordens. Score = 60% fundamentalista + 40% gráfico; compra só com fundamentos ≥ 50, todos os filtros gráficos e ≥ 5 confluências (de 9; fundamentos valem 2+1). Mais confluências = lote maior.</p></section>"
         return out
 
     def page(self) -> str:
@@ -294,7 +374,7 @@ class App:
         else:
             status = {"mode_label": mode_label(self.cfg), "account": {}, "halted": ""}
         status["interactive"] = True
-        page = dashboard_html(status, extra_top=self.actions_html())
+        page = dashboard_html(status, extra_top=self.actions_html() + self.backtest_card())
         page = page.replace(
             "</form>", f"<input type='hidden' name='token' value='{self.token}'></form>"
         )
@@ -347,6 +427,11 @@ def make_handler(app: App):
                     )
                 except Exception as exc:
                     return self._json(400, {"error": f"Não foi possível carregar: {exc}"})
+            if url.path == "/api/positions":
+                try:
+                    return self._json(200, app.live_pnl())
+                except Exception as exc:
+                    return self._json(400, {"error": str(exc)})
             if url.path == "/api/quote":
                 try:
                     return self._json(200, app.quote(q.get("symbol", "")))

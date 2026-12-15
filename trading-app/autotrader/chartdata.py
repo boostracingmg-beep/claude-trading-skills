@@ -10,7 +10,7 @@ from autotrader import indicators as ind
 from autotrader.assets import FOREX, LABELS_PT, asset_class
 from autotrader.config import AppConfig
 from autotrader.fibonacci import fib_levels, find_last_swing
-from autotrader.strategy import ConfluenceStrategy
+from autotrader.strategy import CONFLUENCE_LABELS_PT, ConfluenceStrategy
 
 INTERVALS = {
     # label: (yfinance interval, yfinance period)
@@ -151,6 +151,9 @@ def build_chart_payload(
             "fundamental": fundamental_score,
             "technical": round(a.technical_score, 1),
             "is_signal": a.is_signal,
+            "confluences": a.confluences,
+            "max_confluences": a.max_confluences,
+            "confluence_list": [CONFLUENCE_LABELS_PT[k] for k in a.confluence_list],
             "entry": a.entry,
             "stop": a.stop,
             "target": a.target,

@@ -22,7 +22,7 @@ from autotrader.data import parallel_map
 from autotrader.fundamentals import make_fundamentals_fn
 from autotrader.journal import Journal
 from autotrader.positions import ManagedPosition, evaluate_bar, ratchet_stop
-from autotrader.risk import RiskGuard, size_position
+from autotrader.risk import RiskGuard, confluence_multiplier, size_position
 from autotrader.strategy import Analysis, ConfluenceStrategy, FeatureCache
 
 
@@ -194,7 +194,8 @@ class TradingEngine:
             if a.is_signal and sym not in held_now:
                 candidates.append(a)
         self._save_processed(processed)
-        candidates.sort(key=lambda a: a.score, reverse=True)
+        # More confluences first (fundamentals count double), then the score.
+        candidates.sort(key=lambda a: (a.confluences, a.score), reverse=True)
 
         for a in candidates:
             account = self.broker.get_account()
@@ -204,6 +205,10 @@ class TradingEngine:
                 if hasattr(self.broker, "buying_power_for")
                 else account.buying_power
             )
+            mult = confluence_multiplier(self.cfg.risk, a.confluences, a.fundamentals_counted)
+            if mult <= 0:
+                report.skipped.append({"symbol": a.symbol, "reason": "too few confluences"})
+                continue
             qty = size_position(
                 account.equity,
                 a.entry,
@@ -211,6 +216,7 @@ class TradingEngine:
                 self.cfg.risk,
                 bp,
                 step=QTY_STEP[asset_class(a.symbol)],
+                risk_multiplier=mult,
             )
             ok, why = self.guard.can_open(a.symbol, qty, a.entry, account.equity, held)
             if not ok:
@@ -240,6 +246,7 @@ class TradingEngine:
                 target=a.target,
                 initial_stop=a.stop,
                 highest_close=a.close,
+                confluences=a.confluences,
             )
             self.journal.save_position(pos)
             report.entries.append(
@@ -250,5 +257,7 @@ class TradingEngine:
                     "stop": round(a.stop, 2),
                     "target": round(a.target, 2),
                     "score": round(a.score, 1),
+                    "confluences": a.confluences,
+                    "risk_multiplier": mult,
                 }
             )

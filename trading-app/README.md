@@ -85,6 +85,51 @@ Todas as condições abaixo precisam ser verdadeiras no fechamento do dia:
    meio ATR) e alvo na extensão de 127,2%.
 5. **Score combinado** ≥ 60 (a parte gráfica soma tendência 35 + Fibonacci 35 +
    momento 30).
+6. **Confluências:** pelo menos 5 de 9 (`min_confluences`).
+
+### Confluências decidem o tamanho do lote
+
+Cada fator que aponta para compra soma pontos. Os fundamentos valem mais:
+
+| Confluência | Pontos |
+|---|---|
+| Fundamentos positivos (nota ≥ 50) | 2 |
+| Fundamentos fortes (nota ≥ 70) | +1 |
+| Tendência de alta (preço e SMA50 acima da SMA200) | 1 |
+| SMA200 subindo | 1 |
+| Repique na zona de Fibonacci | 1 |
+| Candle de alta + RSI | 1 |
+| MACD subindo | 1 |
+| Preço acima da nuvem Ichimoku | 1 |
+| **Total possível** | **9** |
+
+Risco por operação = risco base (1%) × multiplicador:
+
+| Confluências | Multiplicador | Risco no stop |
+|---|---|---|
+| até 4 | não opera | 0 |
+| 5 | 0,5× | 0,5% |
+| 6 | 0,75× | 0,75% |
+| 7 | 1,0× | 1,0% |
+| 8 | 1,25× | 1,25% |
+| 9 | 1,5× | 1,5% |
+
+Tetos que nunca são ultrapassados: `max_risk_per_trade_pct` (2%), posição máx.
+15% do patrimônio, US$ 5.000 por ordem, 10 ordens/dia e o circuit breaker. Com
+vários sinais no mesmo dia, entra primeiro quem tem mais confluências. Ajuste a
+tabela em `risk.confluence_risk_multipliers`. O backtest mostra o resultado por
+número de confluências, para você conferir se mais confluências realmente
+rendem mais antes de aumentar a tabela.
+
+### Backtest diário
+
+Depois de cada ciclo automático, o app roda de novo o backtest de 15 anos com os
+dados que acabou de baixar (leva segundos) e mostra no painel o card **Backtest
+diário**: CAGR, drawdown, acerto e profit factor de hoje comparados com o dia
+anterior. Assim você vê se a estratégia está piorando. O histórico fica em
+`state/backtest_history.json` (90 dias). Para desligar: `daily_backtest: false`.
+No agendador do Windows, `python -m autotrader run` também roda o backtest
+(use `--no-backtest` para pular).
 
 ### Saída
 
@@ -95,7 +140,8 @@ posição continua protegida mesmo se o seu computador desligar).
 
 ### Segurança (sempre ativa)
 
-- Risco por operação de 1% do patrimônio; posição máx. 15%; até 6 posições.
+- Risco por operação de 1% do patrimônio (0,5% a 1,5% conforme as confluências,
+  nunca acima de 2%); posição máx. 15%; até 6 posições.
 - Teto duro por ordem (US$ 5.000) e por dia (10 ordens).
 - **Circuit breaker:** perda no dia ≥ 3% ou drawdown ≥ 15% bloqueia novas
   compras até você reiniciar (`release --reset-breaker`).

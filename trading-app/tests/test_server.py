@@ -1,3 +1,4 @@
+import json
 import threading
 import time
 import urllib.error
@@ -114,3 +115,87 @@ def test_live_chart_endpoints(tmp_path):
             assert exc.code == 400
     finally:
         server.shutdown()
+
+
+def test_live_positions_pnl(tmp_path):
+    import json
+
+    from autotrader.positions import ManagedPosition
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    df = make_ohlcv(n=700, seed=3)
+    df.rename_axis("date").to_csv(data_dir / "AAA.csv")
+    cfg = AppConfig(
+        universe=["AAA"],
+        data_dir="data",
+        risk=RiskConfig(kill_switch_file="state/KILL"),
+    )
+    app = App(cfg, tmp_path, "csv")
+    last = float(df["close"].iloc[-1])
+    entry = last - 2.0
+    app.engine.journal.save_position(
+        ManagedPosition(
+            "AAA", 10, entry, "2024-01-02", entry - 4, entry + 8, entry - 4, entry, confluences=7
+        )
+    )
+    page = app.page()
+    assert "livepos" in page and "P/L aberto" in page and "/api/positions" in page
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        d = json.loads(urllib.request.urlopen(url + "/api/positions", timeout=10).read())
+        row = d["rows"][0]
+        assert row["confluences"] == 7 and row["unit"] == "pts"
+        assert abs(row["pnl"] - 20.0) < 1e-6 and abs(row["points"] - 2.0) < 1e-6
+        assert abs(row["r"] - 0.5) < 1e-6 and abs(d["total_pnl"] - 20.0) < 1e-6
+    finally:
+        server.shutdown()
+
+
+def test_daily_job_runs_cycle_and_backtest(tmp_path):
+    from datetime import datetime
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    make_ohlcv(n=900, seed=5).rename_axis("date").to_csv(data_dir / "AAA.csv")
+    cfg = AppConfig(
+        universe=["AAA"],
+        benchmark="",
+        data_dir="data",
+        auto_run_time="19:00",
+        strategy=StrategyConfig(use_fundamentals=False),
+        risk=RiskConfig(kill_switch_file="state/KILL"),
+    )
+    app = App(cfg, tmp_path, "csv")
+    started = []
+    real_start = app.start_job
+    app.start_job = lambda name: started.append(name) or True
+    assert app.auto_tick(datetime(2026, 12, 14, 19, 5))
+    assert started == ["daily"]  # cycle + backtest
+    app.start_job = real_start
+    app._run_job("daily")
+    assert app.job["state"] == "done", app.job
+    assert "Backtest" in app.job["message"]
+    hist = json.loads((tmp_path / "state" / "backtest_history.json").read_text())
+    assert len(hist) == 1 and "cagr_pct" in hist[0] and hist[0]["report"].endswith(".html")
+    app._run_job("backtest")  # same day: replaces, does not duplicate
+    hist = json.loads((tmp_path / "state" / "backtest_history.json").read_text())
+    assert len(hist) == 1
+    assert "Backtest diário" in app.page()
+
+
+def test_daily_backtest_can_be_disabled(tmp_path):
+    from datetime import datetime
+
+    cfg = AppConfig(
+        universe=["AAA"],
+        auto_run_time="19:00",
+        daily_backtest=False,
+        risk=RiskConfig(kill_switch_file="K"),
+    )
+    app = App(cfg, tmp_path, "csv")
+    started = []
+    app.start_job = lambda name: started.append(name) or True
+    assert app.auto_tick(datetime(2026, 12, 14, 19, 5)) and started == ["run"]
