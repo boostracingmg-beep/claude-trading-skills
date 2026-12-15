@@ -27,6 +27,7 @@ JOB_LABELS = {
     "run": "Executar ciclo do dia",
     "backtest": "Backtest de 15 anos",
     "daily": "Ciclo do dia + backtest",
+    "compare": "Comparar estratégias",
 }
 
 
@@ -51,6 +52,12 @@ class App:
         self._fund_cache: dict = {}
         self._last_status: dict | None = None
         self._last_tick = float("-inf")
+        comps = (
+            sorted(self.reports_dir.glob("autotrader_comparacao_*.html"))
+            if self.reports_dir.exists()
+            else []
+        )
+        self.last_compare: Path | None = comps[-1] if comps else None
         self.tick_info: dict | None = None
         self._last_live: tuple[list, float | None] = ([], None)
 
@@ -110,6 +117,13 @@ class App:
                         msg += f" Backtest diário falhou: {exc}"
             elif name == "backtest":
                 msg = self._backtest_job()
+            elif name == "compare":
+                from autotrader.cli import run_compare
+
+                path, out = run_compare(self.cfg, self.base, self.source)
+                self.last_compare = path
+                top = out["ranking"][0]["label"] if out["ranking"] else "—"
+                msg = f"Comparação pronta: 1º lugar {top}. Abra o relatório abaixo."
             else:
                 raise ValueError(name)
             self.job.update(state="done", message=msg)
@@ -374,6 +388,7 @@ class App:
             confirm="Executar o ciclo: vender o que bateu stop/alvo e comprar novos sinais?",
         )
         out += self._form("/action/backtest", "📈 " + JOB_LABELS["backtest"])
+        out += self._form("/action/compare", "🏆 " + JOB_LABELS["compare"])
         out += "</div>"
         out += (
             "<p><a class='link' href='/chart'>📊 Ver gráficos ao vivo com os indicadores →</a></p>"
@@ -391,6 +406,11 @@ class App:
             out += (
                 f"<p><a class='link' href='/reports/{self.last_backtest.name}' target='_blank'>"
                 "Abrir último relatório de backtest →</a></p>"
+            )
+        if self.last_compare:
+            out += (
+                f"<p><a class='link' href='/reports/{self.last_compare.name}' target='_blank'>"
+                "Abrir última comparação de estratégias →</a></p>"
             )
         out += "</section>"
         if self.scan_rows:

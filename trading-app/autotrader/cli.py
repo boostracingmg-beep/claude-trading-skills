@@ -152,6 +152,46 @@ def cmd_backtest(cfg: AppConfig, args, base: Path) -> int:
     return 0
 
 
+def run_compare(cfg: AppConfig, base: Path, source: str, symbols=None, years: int = 15):
+    """Backtest every contender on every asset; writes HTML + JSON. Returns (path, out)."""
+    from autotrader.compare import compare, compare_html
+    from autotrader.data import make_provider, parallel_map
+
+    provider = make_provider(base / cfg.data_dir, source)
+    end = date.today()
+    start = end - timedelta(days=int(365.25 * (years + 1)))
+    symbols = [s.upper() for s in (symbols or cfg.universe)]
+    data, errors = parallel_map(lambda s: provider.history(s, start, end), symbols)
+    for s, exc in errors.items():
+        print(f"warning: skipping {s}: {exc}", file=sys.stderr)
+    if not data:
+        raise RuntimeError("no data loaded (check the internet connection and symbols)")
+    out = compare(data, cfg, macro=make_macro(cfg, base))
+    first = min(df.index[0] for df in data.values()).date()
+    period = f"{len(data)} ativos · {first} → {end} · custos 0,15% por lado"
+    folder = base / "reports"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"autotrader_comparacao_{end.isoformat()}.html"
+    path.write_text(compare_html(out, period), encoding="utf-8")
+    path.with_suffix(".json").write_text(json.dumps(out, indent=1, default=float), encoding="utf-8")
+    return path, out
+
+
+def cmd_compare(cfg: AppConfig, args, base: Path) -> int:
+    try:
+        path, out = run_compare(cfg, base, args.source, args.symbols, args.years)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    for r in out["ranking"]:
+        print(
+            f"{r['rank']:>2}. {r['label']:<36} sharpe {r['median_sharpe']:>5}  "
+            f"cagr {r['median_cagr_pct']:>6}%  trades {r['trades']}"
+        )
+    print(f"report: {path}")
+    return 0
+
+
 def run_scan(cfg: AppConfig, base: Path, source: str, symbols=None, fundamentals: bool = True):
     from autotrader.data import make_provider
     from autotrader.fundamentals import make_fundamentals_fn
@@ -302,6 +342,10 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--data-dir")
     b.add_argument("--output-dir")
 
+    cp = sub.add_parser("compare", help="rank strategies on every asset (15y backtest)")
+    cp.add_argument("--symbols", nargs="+")
+    cp.add_argument("--years", type=int, default=15)
+
     s = sub.add_parser("scan", help="analyze symbols now (no orders)")
     s.add_argument("--symbols", nargs="+")
     s.add_argument("--no-fundamentals", action="store_true")
@@ -329,6 +373,7 @@ COMMANDS = {
     "backtest": cmd_backtest,
     "scan": cmd_scan,
     "run": cmd_run,
+    "compare": cmd_compare,
     "dashboard": cmd_dashboard,
     "serve": cmd_serve,
     "kill": cmd_kill,
