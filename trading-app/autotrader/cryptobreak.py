@@ -116,7 +116,7 @@ class CryptoBreakoutEngine:
     # ------------------------------------------------------------------ run
     def run_once(self, now: datetime | None = None) -> TickReport:
         rep = TickReport()
-        syms = list(self.ccfg.symbols)
+        syms = sorted(set(self.ccfg.symbols) | set(self.journal.load_positions()))
         cut = last_closed_bar(CRYPTO, now)
         got, errors = parallel_map(lambda s: self.provider.history(s, fresh_after=cut), syms)
         for s, exc in errors.items():
@@ -135,6 +135,12 @@ class CryptoBreakoutEngine:
             rep.halted = "kill switch"
             return rep
 
+        # 0) coins removed from the config (e.g. ETH/SOL): close what is left
+        for s, pos in list(managed.items()):
+            if s not in self.ccfg.symbols and s in prices:
+                self._close(pos, prices[s], "removed_from_config", today, rep)
+                managed.pop(s)
+
         # 1) live stop / target on every tick
         for s, pos in list(managed.items()):
             px = prices.get(s)
@@ -150,6 +156,8 @@ class CryptoBreakoutEngine:
         st = self.state()
         last = st.setdefault("last_bar", {})
         for s, df in got.items():
+            if s not in self.ccfg.symbols:
+                continue
             closed = df[df.index <= pd.Timestamp(cut)]
             if len(closed) < max(self.ccfg.trend_sma, self.ccfg.lookback) + 2:
                 continue

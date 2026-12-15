@@ -73,3 +73,21 @@ def test_engine_opens_short_and_long_and_kill_switch_flattens(tmp_path):
     eng.guard.engage_kill_switch("test")
     rep = eng.run_once(now=_now(data["BTC-USD"].index[200]))
     assert rep.halted and not eng.broker.get_positions()
+
+
+def test_removed_coin_is_closed(tmp_path):
+    data = {"BTC-USD": _series(300, 0.004), "ETH-USD": _series(300, -0.004, seed=1)}
+    risk = RiskConfig(kill_switch_file="state/KILL")
+    two = AppConfig(risk=risk, crypto_breakout=CryptoBreakoutConfig(symbols=["BTC-USD", "ETH-USD"]))
+    prov = Prov(data)
+    eng = CB.CryptoBreakoutEngine(two, tmp_path, prov)
+    for day in data["BTC-USD"].index[100:200]:
+        prov.upto = day + pd.Timedelta(days=1)
+        eng.run_once(now=_now(day))
+        if any(p["symbol"] == "ETH-USD" for p in eng.status()["positions"]):
+            break
+    assert any(p["symbol"] == "ETH-USD" for p in eng.status()["positions"])
+    one = AppConfig(risk=risk, crypto_breakout=CryptoBreakoutConfig(symbols=["BTC-USD"]))
+    eng2 = CB.CryptoBreakoutEngine(one, tmp_path, prov)
+    eng2.run_once(now=_now(day))
+    assert not any(p["symbol"] == "ETH-USD" for p in eng2.status()["positions"])
