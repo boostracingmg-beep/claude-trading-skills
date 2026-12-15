@@ -1,0 +1,3 @@
+TradingView Lightweight Charts™
+Copyright (с) 2026 TradingView, Inc. https://www.tradingview.com/
+Bundled unmodified (v5.4.0) under the Apache License 2.0 (LICENSE-lightweight-charts.txt).

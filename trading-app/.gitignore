@@ -1,0 +1,4 @@
+state/
+reports/
+config.yaml
+.venv/
