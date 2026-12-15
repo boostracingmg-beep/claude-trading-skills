@@ -90,6 +90,7 @@ class App:
         self.last_backtest: Path | None = self._latest_report()
         self._fund_cache: dict = {}
         self._last_status: dict | None = None
+        self.flash: dict = {}  # one-shot messages for the settings/licence pages
         self.momentum = None
         if cfg.momentum.enabled:
             from autotrader.momentum_live import MomentumEngine
@@ -496,6 +497,10 @@ class App:
         Skips (returns False) when the interval has not passed or another job holds
         the engine, so it never stacks up or slows the dashboard.
         """
+        try:
+            self.enforce_license()
+        except Exception:
+            traceback.print_exc()
         if not self.cfg.continuous:
             return False
         mono = time.monotonic()
@@ -761,6 +766,13 @@ class App:
     def page(self) -> str:
         from autotrader.cli import mode_label
         from autotrader.report import collect_status, dashboard_html
+        from autotrader.settings import terms_accepted
+
+        if not terms_accepted(self.base, self.cfg):
+            from autotrader.client_pages import terms_page
+
+            return terms_page(self.token)
+        lic_st = self.license_status()
 
         # Never make the page wait for a running cycle: reuse the last snapshot instead.
         if self.lock.acquire(timeout=0.3):
@@ -777,8 +789,21 @@ class App:
             status = {"mode_label": mode_label(self.cfg), "account": {}, "halted": ""}
         status["interactive"] = True
         mom, cry = self.momentum_card(), self.crypto_card()  # fill the cached statuses first
+        lic_banner = ""
+        if lic_st.enabled and not lic_st.ok:
+            lic_banner = (
+                f"<div class='card banner'><b>🔑 {html.escape(lic_st.reason.capitalize())}.</b> "
+                "Posições abertas seguem protegidas, mas nenhuma operação nova é aberta. "
+                "<a class='link' href='/licenca'>Ativar licença →</a></div>"
+            )
+        elif lic_st.enabled and lic_st.days_left is not None and lic_st.days_left <= 5:
+            lic_banner = (
+                f"<div class='card banner'>🔑 Sua licença vence em {lic_st.days_left} dia(s). "
+                "<a class='link' href='/licenca'>Renovar →</a></div>"
+            )
         page = dashboard_html(
             status,
+            alert=lic_banner,
             hero=self.hero_html(status),
             actions=self.actions_html() + self.scan_html(),
             strategies=mom + cry,
@@ -790,6 +815,103 @@ class App:
         if self.job["state"] == "running":
             page = page.replace("<head>", "<head><meta http-equiv='refresh' content='3'>", 1)
         return page
+
+    # ------------------------------------------------------- client install
+    def license_status(self):
+        from autotrader import license as lic
+
+        return lic.current(self.base, self.cfg.state_dir)
+
+    def _guards(self):
+        out = [self.engine.guard]
+        out += [e.guard for e in (self.momentum, self.crypto) if e is not None]
+        return out
+
+    def enforce_license(self):
+        """No valid licence: stop NEW trades in all three strategies (exits keep running)."""
+        from autotrader.license import HALT_PREFIX
+
+        st = self.license_status()
+        for g in self._guards():
+            mine = g.state.breaker_tripped and g.state.breaker_reason.startswith(HALT_PREFIX)
+            if not st.ok and not g.state.breaker_tripped:
+                g._trip(f"{HALT_PREFIX}: {st.reason}; renove para abrir novas operações")
+                g.save()
+            elif st.ok and mine:
+                g.reset_breaker()
+        return st
+
+    def activate_license(self, text: str):
+        from autotrader import license as lic
+
+        st = lic.activate(self.base, text, self.cfg.state_dir)
+        with self.lock:
+            self.enforce_license()
+        return st
+
+    def save_settings(self, form: dict) -> tuple[str, bool]:
+        """Settings form -> state files, after a live connection test with the new keys.
+        Nothing is written unless every check passes."""
+        import os
+
+        from autotrader import settings as S
+
+        choice = form.get("broker", "sim")
+        if choice not in S.BROKERS:
+            return "Opção de corretora inválida.", False
+        if choice == "alpaca_live" and form.get("live_phrase", "").strip() != S.LIVE_PHRASE:
+            return f"Para o modo real, digite exatamente {S.LIVE_PHRASE}. Nada foi alterado.", False
+        data = S.load(self.base, self.cfg)
+        cap = form.get("capital", "").strip().replace(".", "").replace(",", ".")
+        if cap:
+            try:
+                val = float(cap)
+            except ValueError:
+                return "Capital inválido: use só números, por exemplo 30000.", False
+            if val < 100:
+                return "O capital mínimo é 100.", False
+            data["total_capital"] = val
+        new_keys = {
+            "ALPACA_API_KEY": form.get("key", "").strip(),
+            "ALPACA_SECRET_KEY": form.get("secret", "").strip(),
+        }
+        saved = S.read_secrets(self.base, self.cfg)
+        merged = {k: v or os.environ.get(k) or saved.get(k, "") for k, v in new_keys.items()}
+        test = ""
+        if choice != "sim":
+            if not all(merged.values()):
+                return "Cole a Key ID e a Secret Key da Alpaca para usar a corretora.", False
+            from autotrader.brokers.alpaca import AlpacaBroker
+
+            old = {k: os.environ.get(k) for k in merged}
+            os.environ.update(merged)
+            try:
+                acct = AlpacaBroker(live=choice == "alpaca_live").get_account()
+                test = f" Conexão ok: patrimônio na corretora {acct.equity:,.2f}."
+            except Exception as exc:
+                for k, v in old.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+                return (
+                    f"Não consegui conectar na Alpaca com essas chaves ({exc}). Nada foi alterado.",
+                    False,
+                )
+        if any(new_keys.values()):
+            S.write_secrets(self.base, self.cfg, new_keys)
+        if choice == "alpaca_live":
+            data["live_confirmed"] = S.LIVE_PHRASE
+            data["live_confirmed_at"] = datetime.now().isoformat(timespec="seconds")
+        else:
+            data.pop("live_confirmed", None)
+        data["broker"] = choice
+        S.save(self.base, self.cfg, data)
+        return (
+            "Ajustes salvos." + test + " Feche a janela preta do Autotrader e abra de novo "
+            "para aplicar.",
+            True,
+        )
 
     # --------------------------------------------------------------- safety
     def kill(self) -> None:
@@ -823,6 +945,23 @@ def make_handler(app: App):
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             if url.path in ("/", "/index.html"):
                 return self._send(200, app.page())
+            if url.path == "/termos":
+                from autotrader.client_pages import terms_page
+
+                return self._send(200, terms_page(app.token))
+            if url.path == "/licenca":
+                from autotrader.client_pages import license_page
+
+                m = app.flash.pop("licenca", ("", None))
+                return self._send(200, license_page(app.license_status(), app.token, *m))
+            if url.path == "/ajustes":
+                from autotrader import settings as S
+                from autotrader.client_pages import settings_page
+
+                m = app.flash.pop("ajustes", ("", None))
+                cur = S.load(app.base, app.cfg)
+                hint = S.mask(S.read_secrets(app.base, app.cfg).get("ALPACA_API_KEY"))
+                return self._send(200, settings_page(cur, hint, app.token, *m))
             if url.path == "/chart":
                 from autotrader.chart_page import chart_html
 
@@ -866,10 +1005,25 @@ def make_handler(app: App):
 
         def do_POST(self):  # noqa: N802
             length = int(self.headers.get("Content-Length") or 0)
-            form = parse_qs(self.rfile.read(length).decode("utf-8"))
+            form = parse_qs(self.rfile.read(length).decode("utf-8"), keep_blank_values=True)
             if form.get("token", [""])[0] != app.token:
                 return self._send(403, "token inválido: recarregue a página")
-            if self.path == "/kill":
+            where = "/"
+            if self.path == "/termos":
+                if form.get("ok", [""])[0] == "1":
+                    from autotrader.settings import accept_terms
+
+                    accept_terms(app.base, app.cfg)
+            elif self.path == "/licenca":
+                st = app.activate_license(form.get("license", [""])[0])
+                app.flash["licenca"] = (
+                    (f"Licença ativada até {st.expires}.", True) if st.ok else (st.reason, False)
+                )
+                where = "/licenca"
+            elif self.path == "/ajustes":
+                app.flash["ajustes"] = app.save_settings({k: v[0] for k, v in form.items()})
+                where = "/ajustes"
+            elif self.path == "/kill":
                 app.kill()
             elif self.path == "/release":
                 app.release()
@@ -878,7 +1032,7 @@ def make_handler(app: App):
             else:
                 return self._send(404, "não encontrado")
             self.send_response(303)
-            self.send_header("Location", "/")
+            self.send_header("Location", where)
             self.end_headers()
 
         def log_message(self, *a):  # keep the console quiet

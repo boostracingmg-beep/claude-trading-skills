@@ -2,3 +2,5 @@ state/
 reports/
 config.yaml
 .venv/
+*PRIVADA.pem
+autotrader/license_pubkey.txt

@@ -444,6 +444,30 @@ def cmd_serve(cfg: AppConfig, args, base: Path) -> int:
     return serve(cfg, base, args.source, args.port, open_browser=args.open)
 
 
+def cmd_license_keygen(cfg: AppConfig, args, base: Path) -> int:
+    """Seller only: create the signing key pair and install the public key in this copy."""
+    from autotrader import license as lic
+
+    priv, pub = lic.keygen(Path(args.out))
+    lic.PUBKEY_FILE.write_text(pub + "\n", encoding="utf-8")
+    print(f"Chave PRIVADA salva em {priv}: guarde em local seguro e NUNCA distribua.")
+    print(f"Chave pública instalada em {lic.PUBKEY_FILE} (vai junto com o app).")
+    return 0
+
+
+def cmd_license_issue(cfg: AppConfig, args, base: Path) -> int:
+    """Seller only: print a licence key for one client."""
+    from autotrader import license as lic
+
+    text = lic.issue(Path(args.key), args.client, args.days)
+    st = lic.verify(text, pubkey=args.pubkey) if args.pubkey else None
+    print(text)
+    if st is not None and not st.ok:
+        print(f"warning: the key does not verify with --pubkey: {st.reason}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="autotrader", description="Paper-first automated trading app")
     p.add_argument("--config", help="YAML config (default: built-in paper settings)")
@@ -484,6 +508,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     rl = sub.add_parser("release", help="release kill switch")
     rl.add_argument("--reset-breaker", action="store_true")
+
+    lk = sub.add_parser("license-keygen", help="seller: create the licence signing keys")
+    lk.add_argument("--out", required=True, help="folder for the PRIVATE key (keep it secret)")
+    li = sub.add_parser("license-issue", help="seller: issue a monthly licence key")
+    li.add_argument("--key", required=True, help="private key .pem from license-keygen")
+    li.add_argument("--client", required=True)
+    li.add_argument("--days", type=int, default=31)
+    li.add_argument("--pubkey", help="optional public key text to double-check the result")
     return p
 
 
@@ -497,6 +529,8 @@ COMMANDS = {
     "serve": cmd_serve,
     "kill": cmd_kill,
     "release": cmd_release,
+    "license-keygen": cmd_license_keygen,
+    "license-issue": cmd_license_issue,
 }
 
 
@@ -504,7 +538,13 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         cfg = load_config(args.config)
-        return COMMANDS[args.cmd](cfg, args, _base_dir(args))
+        base = _base_dir(args)
+        if not args.cmd.startswith("license-"):
+            from autotrader.settings import apply
+
+            for note in apply(cfg, base):
+                print(f"aviso: {note}", file=sys.stderr)
+        return COMMANDS[args.cmd](cfg, args, base)
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2

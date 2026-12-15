@@ -157,6 +157,7 @@ NAV = [
     ("/chart", "📊", "Gráficos"),
     ("#relatorios", "📑", "Relatórios"),
     ("#seguranca", "🛡️", "Segurança"),
+    ("/ajustes", "⚙️", "Ajustes"),
 ]
 DISCLAIMER = (
     "Simulação educacional. Resultados passados não garantem resultados futuros. "
@@ -165,10 +166,13 @@ DISCLAIMER = (
 
 
 def _page(title: str, subtitle: str, body: str, nav: bool = True, badge: str = "") -> str:
-    topnav = "".join(f"<a href='{h}'>{t}</a>" for h, _, t in NAV) if nav else ""
+    links = [
+        ("/" + h if h.startswith("#") and title != "Autotrader" else h, i, t) for h, i, t in NAV
+    ]
+    topnav = "".join(f"<a href='{h}'>{t}</a>" for h, _, t in links) if nav else ""
     bottom = (
         "<nav class='bottom'>"
-        + "".join(f"<a href='{h}'><span>{i}</span>{t}</a>" for h, i, t in NAV)
+        + "".join(f"<a href='{h}'><span>{i}</span>{t}</a>" for h, i, t in links)
         + "</nav>"
         if nav
         else ""
@@ -434,7 +438,7 @@ def welcome_html() -> str:
     return (
         "<section id='welcome' class='card welcome'><h2>Bem-vindo ao Autotrader 👋</h2>"
         "<p class='lead'>Começa em modo simulação, com dinheiro fictício. Nada é enviado para "
-        f"uma corretora real sem você ligar isso no config.</p><div class='steps'>{cells}</div>"
+        f"uma corretora real sem você ligar isso em Ajustes.</p><div class='steps'>{cells}</div>"
         "<button id='welcome-ok' type='button' class='ghost' style='width:auto'>Entendi</button>"
         f"</section><script>{WELCOME_JS}</script>"
     )
@@ -503,11 +507,12 @@ def dashboard_html(
     actions: str = "",
     reports: str = "",
     more: str = "",
+    alert: str = "",
 ) -> str:
     """Product dashboard: capital first, three strategies, simple actions, advanced folded."""
     halted = status.get("halted")
     interactive = bool(status.get("interactive"))
-    body = welcome_html() if interactive else ""
+    body = alert + (welcome_html() if interactive else "")
     if halted:
         body += (
             "<div class='card banner'><b>⚠️ Operações paradas:</b> "

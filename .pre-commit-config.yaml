@@ -37,7 +37,7 @@ repos:
     rev: v2.4.1
     hooks:
       - id: codespell
-        args: [--skip, ".venv,trading-app/README.md,trading-app/autotrader/server.py,trading-app/autotrader/compare.py,trading-app/autotrader/quant.py,trading-app/autotrader/report.py,trading-app/autotrader/chart_page.py,trading-app/autotrader/static/*,trading-app/abrir-autotrader.sh,trading-app/Abrir Autotrader.*,*.json,*.csv,*.baseline,skill-packages,plugins/*/skills,*.pyc,__pycache__,docs/Gemfile.lock",
+        args: [--skip, ".venv,trading-app/README.md,trading-app/autotrader/server.py,trading-app/autotrader/compare.py,trading-app/autotrader/quant.py,trading-app/autotrader/report.py,trading-app/autotrader/chart_page.py,trading-app/autotrader/client_pages.py,trading-app/autotrader/cli.py,trading-app/tests/test_client.py,trading-app/autotrader/static/*,trading-app/abrir-autotrader.sh,trading-app/Abrir Autotrader.*,*.json,*.csv,*.baseline,skill-packages,plugins/*/skills,*.pyc,__pycache__,docs/Gemfile.lock",
                --ignore-words-list, "trough,ore,cna,acn,blok,hims,pont,claus,theses",
                --ignore-regex, "(Depósito|Deposito) inicial"]
 

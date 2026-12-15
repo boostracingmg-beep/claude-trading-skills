@@ -320,6 +320,31 @@ pip install -r requirements.txt
 cp config.example.yaml config.yaml
 ```
 
+## Versão para clientes (licença, termos e ajustes)
+
+Cada cliente instala o app no próprio PC e liga a **própria** conta na corretora. O vendedor
+não toca no dinheiro nem nas chaves do cliente.
+
+- **Primeiro uso:** o cliente lê e aceita os termos de uso (risco, não é recomendação).
+- **Ajustes (⚙️):** o cliente escolhe simulação, Alpaca de teste ou Alpaca real, cola as chaves
+  e define o capital. O app testa a conexão antes de salvar. O modo real só liga digitando
+  `OPERAR COM DINHEIRO REAL`. As chaves ficam em `state/secrets.env`, só naquele PC.
+  Hoje só o app principal opera na corretora; Momentum e Rompimento BTC seguem simulados.
+- **Licença mensal (sem servidor, custo zero):** assinatura Ed25519 verificada no PC do cliente.
+  Sem licença válida o app mantém stops e alvos, mas não abre operações novas.
+
+Para o vendedor (uma vez):
+
+```bash
+python -m autotrader license-keygen --out "C:/pasta-segura"     # cria a chave PRIVADA e instala a pública
+python -m autotrader license-issue --key "C:/pasta-segura/autotrader_licenca_PRIVADA.pem" --client "Nome do cliente" --days 31
+```
+
+Distribua a pasta do app **com** `autotrader/license_pubkey.txt` e **sem** a chave privada.
+Sem o arquivo da chave pública, a cópia não exige licença (é o caso da sua cópia pessoal).
+Antes de vender, confirme com um advogado as regras da CVM (gestão de carteira, Resolução 21;
+analista e copytrade, Resolução 20 e ofício-circular 3/2025/SIN).
+
 ## Uso pela linha de comando (opcional)
 
 ```bash
