@@ -47,12 +47,11 @@ def run_backtest(
     # Extra year of history for the SMA200 warm-up.
     start = end - timedelta(days=int(365.25 * (years + 1)))
     symbols = [s.upper() for s in (symbols or cfg.universe)]
-    data = {}
-    for s in symbols:
-        try:
-            data[s] = provider.history(s, start, end)
-        except Exception as exc:
-            print(f"warning: skipping {s}: {exc}", file=sys.stderr)
+    from autotrader.data import parallel_map
+
+    data, errors = parallel_map(lambda s: provider.history(s, start, end), symbols)
+    for s, exc in errors.items():
+        print(f"warning: skipping {s}: {exc}", file=sys.stderr)
     if not data:
         raise RuntimeError("no data loaded (check the internet connection and symbols)")
     bench = None
@@ -113,18 +112,23 @@ def run_scan(cfg: AppConfig, base: Path, source: str, symbols=None, fundamentals
 
     provider = make_provider(base / cfg.data_dir, source)
     strategy = ConfluenceStrategy(cfg.strategy)
-    fund_fn = make_fundamentals_fn(make_macro(cfg, base)) if fundamentals else None
-    rows = []
-    for s in [x.upper() for x in (symbols or cfg.universe)]:
-        try:
-            df = provider.history(s, end=date.today())
-        except Exception as exc:
-            print(f"warning: {s}: {exc}", file=sys.stderr)
-            continue
-        fscore = None
-        if cfg.strategy.use_fundamentals and fund_fn:
-            fscore = fund_fn(s)
-        rows.append(strategy.analyze(s, df, fscore).to_dict())
+    fund_fn = (
+        make_fundamentals_fn(make_macro(cfg, base), cache_dir=base / cfg.state_dir / "fundamentals")
+        if fundamentals
+        else None
+    )
+    from autotrader.data import parallel_map
+
+    def one(s):
+        df = provider.history(s, end=date.today())
+        fscore = fund_fn(s) if (cfg.strategy.use_fundamentals and fund_fn) else None
+        return strategy.analyze(s, df, fscore).to_dict()
+
+    # All symbols at once: data and fundamentals are network bound.
+    results, errors = parallel_map(one, [x.upper() for x in (symbols or cfg.universe)])
+    for s, exc in errors.items():
+        print(f"warning: {s}: {exc}", file=sys.stderr)
+    rows = list(results.values())
     rows.sort(key=lambda r: r["score"], reverse=True)
     return rows
 
@@ -161,7 +165,9 @@ def make_engine(cfg: AppConfig, base: Path, source: str):
         make_provider(base / cfg.data_dir, source),
         journal,
         guard,
-        fundamentals_fn=make_fundamentals_fn(make_macro(cfg, base)),
+        fundamentals_fn=make_fundamentals_fn(
+            make_macro(cfg, base), cache_dir=base / cfg.state_dir / "fundamentals"
+        ),
     )
 
 

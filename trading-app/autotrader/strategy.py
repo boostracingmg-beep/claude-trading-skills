@@ -19,12 +19,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import numpy as np
 import pandas as pd
 
 from autotrader import indicators as ind
 from autotrader.assets import FOREX, asset_class
 from autotrader.config import StrategyConfig
-from autotrader.fibonacci import FibLevels, fib_levels, find_last_swing
+from autotrader.fibonacci import FibLevels, Swing, fib_levels
 
 
 @dataclass
@@ -83,6 +84,49 @@ class FeatureCache:
         self.atr = ind.atr(df, cfg.atr_period)
         self.macd_hist = ind.macd(close)["hist"]
         self.ichimoku = ind.ichimoku(df)
+        # numpy views: scalar access in the hot loop is ~50x faster than pandas .iloc
+        self.index = df.index
+        self.o = df["open"].to_numpy(dtype=float)
+        self.h = df["high"].to_numpy(dtype=float)
+        self.lo = df["low"].to_numpy(dtype=float)
+        self.c = close.to_numpy(dtype=float)
+        self.sf = self.sma_fast.to_numpy(dtype=float)
+        self.ss = self.sma_slow.to_numpy(dtype=float)
+        self.rsi_a = self.rsi.to_numpy(dtype=float)
+        self.atr_a = self.atr.to_numpy(dtype=float)
+        self.hist_a = self.macd_hist.to_numpy(dtype=float)
+        self.cloud_top = self.ichimoku["cloud_top"].to_numpy(dtype=float)
+        self.tenkan = self.ichimoku["tenkan"].to_numpy(dtype=float)
+        self.kijun = self.ichimoku["kijun"].to_numpy(dtype=float)
+        prev = np.roll(self.c, 1)
+        prev[0] = np.nan
+        with np.errstate(invalid="ignore"):
+            # Bars that can possibly signal: trend + bullish candle + RSI in range.
+            self.candidate = (
+                (self.c > self.ss)
+                & (self.sf > self.ss)
+                & (self.c > self.o)
+                & (self.c > prev)
+                & (self.rsi_a >= cfg.rsi_min)
+                & (self.rsi_a <= cfg.rsi_max)
+            )
+
+    def swing_before(self, i: int, lookback: int) -> Swing | None:
+        """Same as find_last_swing(df.iloc[:i], lookback), on numpy arrays."""
+        if i < max(lookback // 2, 5):
+            return None
+        start = max(0, i - lookback)
+        hi = self.h[start:i]
+        lo = self.lo[start:i]
+        jh = int(np.argmax(hi))
+        jl = int(np.argmin(lo))
+        swing = Swing(
+            low=float(lo[jl]),
+            high=float(hi[jh]),
+            low_date=self.index[start + jl],
+            high_date=self.index[start + jh],
+        )
+        return swing if swing.range > 0 else None
 
 
 class ConfluenceStrategy:
@@ -107,20 +151,21 @@ class ConfluenceStrategy:
         cfg = self.cfg
         i = len(df) - 1 if i is None else i
         features = features or FeatureCache(df, cfg)
-        bar = df.iloc[i]
-        a = Analysis(symbol=symbol, date=df.index[i], close=float(bar["close"]))
+        f = features
+        a = Analysis(symbol=symbol, date=f.index[i], close=float(f.c[i]))
         a.fundamental_score = fundamental_score
         if i + 1 < self.warmup:
             a.reasons.append("not enough history")
             return a
 
-        sma_f = features.sma_fast.iloc[i]
-        sma_s = features.sma_slow.iloc[i]
-        a.rsi = float(features.rsi.iloc[i])
-        a.atr = float(features.atr.iloc[i])
-        hist_now = features.macd_hist.iloc[i]
-        hist_prev = features.macd_hist.iloc[i - 1]
-        prev_close = float(df["close"].iloc[i - 1])
+        sma_f = f.sf[i]
+        sma_s = f.ss[i]
+        a.rsi = float(f.rsi_a[i])
+        a.atr = float(f.atr_a[i])
+        hist_now = f.hist_a[i]
+        hist_prev = f.hist_a[i - 1]
+        prev_close = float(f.c[i - 1])
+        bar_open, bar_low = float(f.o[i]), float(f.lo[i])
 
         # --- Trend (0-35)
         trend_pts = 0.0
@@ -130,7 +175,7 @@ class ConfluenceStrategy:
             trend_pts += 10
         if a.close > sma_f:
             trend_pts += 5
-        if features.sma_slow.iloc[i] > features.sma_slow.iloc[i - 20]:
+        if f.ss[i] > f.ss[i - 20]:
             trend_pts += 5
         a.trend_ok = bool(a.close > sma_s and sma_f > sma_s)
         if not a.trend_ok:
@@ -138,14 +183,14 @@ class ConfluenceStrategy:
 
         # --- Fibonacci (0-35). The swing excludes the current bar.
         fib_pts = 0.0
-        swing = find_last_swing(df.iloc[:i], cfg.swing_lookback)
+        swing = f.swing_before(i, cfg.swing_lookback)
         if swing is not None and swing.is_up:
             levels = fib_levels(swing)
             a.fib = levels
             zone_low, zone_high = levels.zone(0.382, 0.618)
-            touched = float(bar["low"]) <= zone_high
+            touched = bar_low <= zone_high
             held = a.close >= levels.retracements[0.618]
-            not_broken = float(bar["low"]) >= levels.retracements[0.786]
+            not_broken = bar_low >= levels.retracements[0.786]
             if touched:
                 fib_pts += 15
             if held:
@@ -160,13 +205,13 @@ class ConfluenceStrategy:
 
         # --- Momentum / confirmation (0-30)
         mom_pts = 0.0
-        bullish = a.close > float(bar["open"]) and a.close > prev_close
+        bullish = a.close > bar_open and a.close > prev_close
         rsi_ok = cfg.rsi_min <= a.rsi <= cfg.rsi_max
         if bullish:
             mom_pts += 12
         if rsi_ok:
             mom_pts += 10
-        if pd.notna(hist_now) and pd.notna(hist_prev) and hist_now > hist_prev:
+        if not np.isnan(hist_now) and not np.isnan(hist_prev) and hist_now > hist_prev:
             mom_pts += 8
         a.confirm_ok = bool(bullish and rsi_ok)
         if not a.confirm_ok:
@@ -201,12 +246,8 @@ class ConfluenceStrategy:
         if asset_class(symbol) == FOREX:
             min_rr = max(min_rr, cfg.forex_min_reward_risk)
             if cfg.forex_ichimoku_filter:
-                ic = features.ichimoku.iloc[i]
-                ichi_ok = bool(
-                    pd.notna(ic["cloud_top"])
-                    and a.close > ic["cloud_top"]
-                    and ic["tenkan"] >= ic["kijun"]
-                )
+                top = f.cloud_top[i]
+                ichi_ok = bool(not np.isnan(top) and a.close > top and f.tenkan[i] >= f.kijun[i])
                 if not ichi_ok:
                     a.reasons.append("Ichimoku: price not above the cloud / Tenkan below Kijun")
         if not cfg.use_fundamentals:

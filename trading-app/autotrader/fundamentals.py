@@ -111,11 +111,42 @@ def combine_fundamentals(symbol: str, company: float | None, macro: float | None
     return company if company is not None else macro
 
 
-def make_fundamentals_fn(macro_model, company_fn=None):
+def cached_company_score(cache_dir):
+    """Company score with a once-a-day disk cache (Yahoo's .info call takes seconds)."""
+    import json
+    import threading
+    from datetime import date as _date
+    from pathlib import Path
+
+    folder = Path(cache_dir)
+    lock = threading.Lock()
+
+    def fn(symbol: str):
+        path = folder / f"{symbol.upper()}.json"
+        today = _date.today().isoformat()
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data.get("day") == today:
+                return data.get("score")
+        score = score_fundamentals(fetch_fundamentals(symbol))[0]
+        with lock:
+            folder.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"day": today, "score": score}), encoding="utf-8")
+        return score
+
+    return fn
+
+
+def make_fundamentals_fn(macro_model, company_fn=None, cache_dir=None):
     """Callable(symbol, as_of) -> combined fundamental score (or None)."""
     from autotrader.assets import STOCK, asset_class
 
-    company_fn = company_fn or (lambda s: score_fundamentals(fetch_fundamentals(s))[0])
+    if company_fn is None:
+        company_fn = (
+            cached_company_score(cache_dir)
+            if cache_dir
+            else (lambda s: score_fundamentals(fetch_fundamentals(s))[0])
+        )
 
     def fn(symbol: str, as_of=None):
         from datetime import date as _date

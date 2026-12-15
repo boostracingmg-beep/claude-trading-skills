@@ -47,6 +47,7 @@ class App:
         self.last_run: dict | None = None
         self.last_backtest: Path | None = self._latest_report()
         self._fund_cache: dict = {}
+        self._last_status: dict | None = None
 
     @property
     def reports_dir(self) -> Path:
@@ -192,9 +193,13 @@ class App:
         else:
             yf_interval, period = INTERVALS[interval]
             df = provider.intraday(symbol, yf_interval, period)
-        with self.lock:
-            pos = self.engine.journal.load_positions().get(symbol)
-            trades = self.engine.journal.rows("trades", 500)
+        pos, trades = None, []
+        if self.lock.acquire(timeout=0.3):  # skip markers rather than wait for a cycle
+            try:
+                pos = self.engine.journal.load_positions().get(symbol)
+                trades = self.engine.journal.rows("trades", 500)
+            finally:
+                self.lock.release()
         return build_chart_payload(
             symbol,
             df,
@@ -275,10 +280,19 @@ class App:
         from autotrader.cli import mode_label
         from autotrader.report import collect_status, dashboard_html
 
-        with self.lock:
-            status = collect_status(
-                self.engine.journal, self.engine.guard, self.engine.broker, mode_label(self.cfg)
-            )
+        # Never make the page wait for a running cycle: reuse the last snapshot instead.
+        if self.lock.acquire(timeout=0.3):
+            try:
+                status = collect_status(
+                    self.engine.journal, self.engine.guard, self.engine.broker, mode_label(self.cfg)
+                )
+                self._last_status = status
+            finally:
+                self.lock.release()
+        elif self._last_status is not None:
+            status = dict(self._last_status)
+        else:
+            status = {"mode_label": mode_label(self.cfg), "account": {}, "halted": ""}
         status["interactive"] = True
         page = dashboard_html(status, extra_top=self.actions_html())
         page = page.replace(

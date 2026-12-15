@@ -30,6 +30,24 @@ def normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
     return out.dropna(subset=["close"])
 
 
+def parallel_map(fn, items, workers: int = 8) -> tuple[dict, dict]:
+    """Run ``fn(item)`` for many symbols at once (network bound). Returns (results, errors)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    items = list(dict.fromkeys(items))
+    results, errors = {}, {}
+    if not items:
+        return results, errors
+    with ThreadPoolExecutor(max_workers=min(workers, len(items))) as pool:
+        futures = {item: pool.submit(fn, item) for item in items}
+        for item, fut in futures.items():
+            try:
+                results[item] = fut.result()
+            except Exception as exc:  # one bad symbol must not stop the others
+                errors[item] = exc
+    return results, errors
+
+
 def _last_quote(df: pd.DataFrame) -> dict:
     ts = df.index[-1]
     return {"price": float(df["close"].iloc[-1]), "time": int(pd.Timestamp(ts).timestamp())}
@@ -65,9 +83,12 @@ class CSVProvider:
 class YahooProvider:
     """Daily bars via yfinance (free, split/dividend adjusted), cached to CSV."""
 
+    CACHE_HOURS = 6  # re-download a symbol at most every 6 hours
+
     def __init__(self, cache_dir: str | Path, max_cache_age_days: int = 1):
         self.cache_dir = Path(cache_dir)
         self.max_cache_age_days = max_cache_age_days
+        self._frames: dict[str, tuple[float, pd.DataFrame]] = {}
 
     def _download(self, symbol: str, start: date, end: date) -> pd.DataFrame:
         try:
@@ -79,13 +100,12 @@ class YahooProvider:
                 file=sys.stderr,
             )
             raise
-        raw = yf.download(
-            symbol,
+        # Ticker.history is safe to call from several threads (yf.download is not).
+        raw = yf.Ticker(symbol).history(
             start=start.isoformat(),
             end=(end + timedelta(days=1)).isoformat(),
             interval="1d",
             auto_adjust=True,
-            progress=False,
             timeout=30,
         )
         if raw is None or raw.empty:
@@ -95,18 +115,33 @@ class YahooProvider:
     def history(self, symbol: str, start: date | None = None, end: date | None = None):
         end = end or date.today()
         start = start or end - timedelta(days=365 * 15 + 30)
+        import time
+
         cache = self.cache_dir / f"{symbol.upper()}.csv"
+
+        def window(df):
+            return df[(df.index >= pd.Timestamp(start)) & (df.index <= pd.Timestamp(end))]
+
         if cache.exists():
-            cached = normalize_ohlcv(pd.read_csv(cache))
-            fresh = (date.today() - cached.index[-1].date()).days <= self.max_cache_age_days + 3
-            if cached.index[0].date() <= start + timedelta(days=7) and fresh:
-                return cached[
-                    (cached.index >= pd.Timestamp(start)) & (cached.index <= pd.Timestamp(end))
-                ]
+            age_h = (time.time() - cache.stat().st_mtime) / 3600
+            mem = self._frames.get(symbol)
+            if mem and mem[0] == cache.stat().st_mtime:
+                cached = mem[1]  # parsed already: skip re-reading the CSV
+            else:
+                cached = normalize_ohlcv(pd.read_csv(cache))
+                self._frames[symbol] = (cache.stat().st_mtime, cached)
+            # Recent download: use it even if the asset has less history than asked
+            # (e.g. SOL-USD); this used to trigger a full re-download every call.
+            covers = cached.index[0].date() <= start + timedelta(days=7)
+            if age_h < self.CACHE_HOURS or (
+                covers and (date.today() - cached.index[-1].date()).days <= self.max_cache_age_days
+            ):
+                return window(cached)
         df = self._download(symbol, start, end)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         df.rename_axis("date").to_csv(cache)
-        return df
+        self._frames[symbol] = (cache.stat().st_mtime, df)
+        return window(df)
 
     # ---- live chart helpers (short in-memory cache; no disk) ----
     _live: dict = {}

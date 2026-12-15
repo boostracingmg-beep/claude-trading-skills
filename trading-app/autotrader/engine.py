@@ -18,6 +18,7 @@ import pandas as pd
 from autotrader.assets import QTY_STEP, asset_class
 from autotrader.brokers.base import Broker
 from autotrader.config import AppConfig
+from autotrader.data import parallel_map
 from autotrader.fundamentals import make_fundamentals_fn
 from autotrader.journal import Journal
 from autotrader.positions import ManagedPosition, evaluate_bar, ratchet_stop
@@ -85,12 +86,14 @@ class TradingEngine:
     def run_once(self, as_of: date | None = None) -> CycleReport:
         as_of = as_of or date.today()
         report = CycleReport(as_of=as_of.isoformat())
-        histories: dict[str, pd.DataFrame] = {}
         held = {p.symbol for p in self.broker.get_positions()}
-        for sym in sorted(set(self.cfg.universe) | held):
-            df = self._history(sym, as_of)
-            if df is not None:
-                histories[sym] = df
+        # Download all symbols in parallel (network bound).
+        got, errors = parallel_map(
+            lambda s: self.provider.history(s, end=as_of), sorted(set(self.cfg.universe) | held)
+        )
+        for sym, exc in errors.items():
+            self.journal.event(f"data error {sym}: {exc}", "warning")
+        histories = {s: df for s, df in got.items() if df is not None and len(df)}
         prices = {s: float(df["close"].iloc[-1]) for s, df in histories.items()}
         if hasattr(self.broker, "mark"):
             self.broker.mark(prices)
@@ -163,6 +166,16 @@ class TradingEngine:
         held_now = {p.symbol for p in self.broker.get_positions()}
         processed = self._load_processed()
         today = date.fromisoformat(report.as_of)
+        fscores: dict = {}
+        if self.cfg.strategy.use_fundamentals:
+            fresh = [
+                s
+                for s in self.cfg.universe
+                if s in histories and processed.get(s) != str(histories[s].index[-1].date())
+            ]
+            fscores, ferr = parallel_map(lambda s: self.fundamentals_fn(s, today), fresh)
+            for sym, exc in ferr.items():
+                self.journal.event(f"fundamentals error {sym}: {exc}", "warning")
         for sym in self.cfg.universe:
             df = histories.get(sym)
             if df is None:
@@ -174,9 +187,7 @@ class TradingEngine:
             if (today - df.index[-1].date()).days > 5:
                 self.journal.event(f"{sym}: last bar {bar_date} is stale; skipped", "warning")
                 continue
-            fscore = None
-            if self.cfg.strategy.use_fundamentals:
-                fscore = self.fundamentals_fn(sym, today)
+            fscore = fscores.get(sym)
             a = self.strategy.analyze(sym, df, fundamental_score=fscore)
             report.analyses.append(a.to_dict())
             self.journal.signal(a.to_dict())

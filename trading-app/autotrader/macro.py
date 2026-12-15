@@ -94,6 +94,9 @@ class FredProvider:
         self.cache_dir = Path(cache_dir)
         self.session = session
         self._mem: dict[str, pd.Series | None] = {}
+        import threading
+
+        self._lock = threading.Lock()
 
     def _download(self, sid: str) -> str:
         if self.session is None:
@@ -110,6 +113,10 @@ class FredProvider:
         return resp.text
 
     def series(self, sid: str) -> pd.Series | None:
+        with self._lock:  # one download per series even when symbols run in parallel
+            return self._series(sid)
+
+    def _series(self, sid: str) -> pd.Series | None:
         if sid in self._mem:
             return self._mem[sid]
         cache = self.cache_dir / f"{sid}.csv"
@@ -151,17 +158,39 @@ class MacroScore:
 class MacroModel:
     def __init__(self, provider):
         self.provider = provider
+        self._avail: dict[str, tuple[pd.Series, pd.DatetimeIndex] | None] = {}
+        self._memo: dict[tuple, MacroScore | dict] = {}
+        self._day = date.today()
+
+    def _roll(self) -> None:
+        """Long-running app: drop caches once a day so new releases are picked up."""
+        if date.today() != self._day:
+            self._day = date.today()
+            self._avail.clear()
+            self._memo.clear()
+            if hasattr(self.provider, "_mem"):
+                self.provider._mem.clear()
 
     # ---------------------------------------------------------- data access
+    def _availability(self, sid: str):
+        """(series, date each value became public), computed once per series."""
+        if sid not in self._avail:
+            s = self.provider.series(sid)
+            self._avail[sid] = (
+                None if s is None or not len(s) else (s, s.index + publication_lag(s))
+            )
+        return self._avail[sid]
+
     def known(self, sid: str | None, as_of: date) -> pd.Series | None:
         """Observations already published at ``as_of`` (publication-lag aware)."""
         if not sid:
             return None
-        s = self.provider.series(sid)
-        if s is None or not len(s):
+        av = self._availability(sid)
+        if av is None:
             return None
-        visible = s[s.index + publication_lag(s) <= pd.Timestamp(as_of)]
-        return visible if len(visible) >= 2 else None
+        s, public = av
+        n = int(public.searchsorted(pd.Timestamp(as_of), side="right"))
+        return s.iloc[:n] if n >= 2 else None
 
     @staticmethod
     def _change(s: pd.Series, months: int) -> float | None:
@@ -177,6 +206,12 @@ class MacroModel:
 
     # ------------------------------------------------------ component scores
     def components(self, ccy: str, as_of: date) -> dict[str, float]:
+        key = ("components", ccy, as_of)
+        if key not in self._memo:
+            self._memo[key] = self._components(ccy, as_of)
+        return self._memo[key]
+
+    def _components(self, ccy: str, as_of: date) -> dict[str, float]:
         ids = SERIES.get(ccy, {})
         out: dict[str, float] = {}
         rate = self.known(ids.get("rate"), as_of)
@@ -263,12 +298,18 @@ class MacroModel:
         return MacroScore(round(s, 1), parts)
 
     def score_for(self, symbol: str, as_of: date) -> MacroScore:
+        self._roll()
         kind = asset_class(symbol)
-        if kind == FOREX:
-            return self.pair_score(symbol, as_of)
-        if kind == CRYPTO:
-            return self.crypto_score(as_of)
-        return self.us_equity_score(as_of)
+        group = symbol.upper()[:3] if kind == FOREX else kind  # stocks/crypto share one score
+        key = ("score", group, as_of)
+        if key not in self._memo:
+            if kind == FOREX:
+                self._memo[key] = self.pair_score(symbol, as_of)
+            elif kind == CRYPTO:
+                self._memo[key] = self.crypto_score(as_of)
+            else:
+                self._memo[key] = self.us_equity_score(as_of)
+        return self._memo[key]
 
     def monthly_series(self, symbol: str, start: date, end: date) -> pd.Series:
         """Score on the 1st and 15th of each month, for fast backtest lookups."""

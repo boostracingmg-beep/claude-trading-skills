@@ -124,7 +124,7 @@ function renderInfo(d) {
 }
 
 async function tick() {
-  if (!lastBar) return;
+  if (!lastBar || document.hidden) return;  // no network/CPU while the tab is hidden
   try {
     const r = await fetch(`/api/quote?symbol=${encodeURIComponent(sym.value)}`);
     if (!r.ok) return;
@@ -145,7 +145,13 @@ async function tick() {
 }
 
 sym.onchange = itv.onchange = load;
-load(); setInterval(tick, 15000); setInterval(load, 300000); setTimeout(tick, 1500);
+let lastLoad = Date.now();
+const reload = () => { lastLoad = Date.now(); load(); };
+sym.onchange = itv.onchange = reload;
+reload(); setInterval(tick, 15000); setTimeout(tick, 1500);
+// Full redraw only every 5 min and only while visible; otherwise just the last candle moves.
+setInterval(() => { if (!document.hidden && Date.now() - lastLoad > 300000) reload(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 """
 
 

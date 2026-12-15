@@ -172,8 +172,7 @@ class Backtester:
                     continue
                 if len(open_pos) >= self.cfg.risk.max_open_positions:
                     break
-                bar = data[a.symbol].iloc[i]
-                o = float(bar["open"])
+                o = float(feats[a.symbol].o[i])
                 if o <= a.stop or o >= a.target:
                     continue  # gapped through the plan; skip
                 fill = o * (1 + self.slip)
@@ -209,8 +208,8 @@ class Backtester:
                 if i is None:
                     continue
                 pos = open_pos[sym]
-                bar = data[sym].iloc[i]
-                o, h, lo, c = (float(bar[k]) for k in ("open", "high", "low", "close"))
+                f = feats[sym]
+                o, h, lo, c = float(f.o[i]), float(f.h[i]), float(f.lo[i]), float(f.c[i])
                 dec = evaluate_bar(pos, o, h, lo, c, self.cfg.exits)
                 if dec.exit:
                     px = dec.price * (1 - self.slip)
@@ -229,13 +228,13 @@ class Backtester:
                     )
                     del open_pos[sym]
                 else:
-                    ratchet_stop(pos, c, float(feats[sym].atr.iloc[i]), self.cfg.exits)
+                    ratchet_stop(pos, c, float(feats[sym].atr_a[i]), self.cfg.exits)
 
             # 3) Mark to market.
-            for sym, df in data.items():
+            for sym in data:
                 i = pos_index[sym].get(day)
                 if i is not None:
-                    last_close[sym] = float(df["close"].iloc[i])
+                    last_close[sym] = float(feats[sym].c[i])
             equity = cash + sum(
                 p.qty * last_close.get(s, p.entry_price) for s, p in open_pos.items()
             )
@@ -251,8 +250,8 @@ class Backtester:
                     if sym in open_pos:
                         continue
                     i = pos_index[sym].get(day)
-                    if i is None or i + 1 < self.strategy.warmup:
-                        continue
+                    if i is None or i + 1 < self.strategy.warmup or not feats[sym].candidate[i]:
+                        continue  # cheap vectorized pre-filter: no trend/candle/RSI, no signal
                     a = self.strategy.analyze(
                         sym, df, self._asof(fund.get(sym), day), feats[sym], i
                     )
