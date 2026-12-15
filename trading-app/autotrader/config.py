@@ -26,7 +26,8 @@ class StrategyConfig:
     rsi_max: float = 70.0
     atr_period: int = 14
     stop_atr_buffer: float = 0.5
-    target_extension: float = 1.272
+    # 2.618 chosen in an in/out-of-sample test (2026-12-15); was 1.272.
+    target_extension: float = 2.618
     min_reward_risk: float = 1.5
     min_score: float = 60.0
     use_fundamentals: bool = True
@@ -70,9 +71,10 @@ class RiskConfig:
 
 @dataclass
 class ExitConfig:
-    breakeven_at_r: float = 1.0
-    trail_atr_mult: float = 3.0
-    max_holding_days: int = 40
+    # Let winners run (in/out-of-sample test 2026-12-15; was 1.0 / 3.0 / 40).
+    breakeven_at_r: float = 2.0
+    trail_atr_mult: float = 5.0
+    max_holding_days: int = 0  # 0 = no time stop
 
 
 @dataclass

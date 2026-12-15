@@ -74,7 +74,7 @@ def evaluate_bar(
         return ExitDecision(True, o, "take_profit_gap")
     if h >= pos.target:
         return ExitDecision(True, pos.target, "take_profit")
-    if pos.bars_held + 1 >= cfg.max_holding_days:
+    if cfg.max_holding_days > 0 and pos.bars_held + 1 >= cfg.max_holding_days:
         return ExitDecision(True, c, "time_stop")
     return ExitDecision(False)
 
@@ -92,7 +92,7 @@ def _evaluate_short(
         return ExitDecision(True, o, "take_profit_gap")
     if low <= pos.target:
         return ExitDecision(True, pos.target, "take_profit")
-    if pos.bars_held + 1 >= cfg.max_holding_days:
+    if cfg.max_holding_days > 0 and pos.bars_held + 1 >= cfg.max_holding_days:
         return ExitDecision(True, c, "time_stop")
     return ExitDecision(False)
 

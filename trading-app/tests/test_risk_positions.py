@@ -65,3 +65,14 @@ def test_stop_only_moves_up():
     assert p.stop == 103.0  # trail 106 - 3 beats breakeven 100
     ratchet_stop(p, 101, atr=5.0, cfg=cfg)
     assert p.stop == 103.0
+
+
+def test_zero_max_holding_days_disables_time_stop():
+    from autotrader.config import ExitConfig
+    from autotrader.positions import ManagedPosition, evaluate_bar
+
+    pos = ManagedPosition("X", 1, 100.0, "2026-01-01", 90.0, 200.0, 90.0, 100.0, bars_held=500)
+    assert not evaluate_bar(pos, 100, 101, 99, 100, ExitConfig(max_holding_days=0)).exit
+    assert (
+        evaluate_bar(pos, 100, 101, 99, 100, ExitConfig(max_holding_days=40)).reason == "time_stop"
+    )

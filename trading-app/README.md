@@ -82,7 +82,7 @@ Todas as condições abaixo precisam ser verdadeiras no fechamento do dia:
 3. **Confirmação:** candle de alta (fecha acima da abertura e do dia anterior) e
    RSI entre 35 e 70.
 4. **Relação ganho/risco** de pelo menos 1,5, com stop abaixo de 78,6% (menos
-   meio ATR) e alvo na extensão de 127,2%.
+   meio ATR) e alvo na extensão de 261,8%.
 5. **Score combinado** ≥ 60 (a parte gráfica soma tendência 35 + Fibonacci 35 +
    momento 30).
 6. **Confluências:** pelo menos 5 de 9 (`min_confluences`).
@@ -179,8 +179,11 @@ mesmos limites, circuit breaker e kill switch valem para as vendas.
 
 ### Saída
 
-Stop, alvo, stop no zero a zero após 1R de lucro, trailing de 3 ATR a partir da
-maior máxima de fechamento e saída por tempo (40 pregões). Na Alpaca a compra
+Stop, alvo na extensão de 261,8% de Fibonacci, stop no zero a zero após 2R de
+lucro e trailing de 5 ATR a partir do melhor fechamento, sem saída por tempo.
+Essas regras deixam as posições correrem mais e foram escolhidas num teste
+dentro/fora da amostra (até 2018 x depois), em vez das antigas (alvo 127,2%,
+zero a zero em 1R, trailing de 3 ATR, saída em 40 pregões). Na Alpaca a compra
 vai como ordem **bracket** (stop e alvo ficam no servidor da corretora, então a
 posição continua protegida mesmo se o seu computador desligar).
 

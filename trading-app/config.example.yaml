@@ -31,7 +31,7 @@ strategy:
   swing_lookback: 60        # bars used to find the last swing for Fibonacci
   trend_fast: 50
   trend_slow: 200
-  target_extension: 1.272   # Fibonacci extension used as take-profit
+  target_extension: 2.618   # Fibonacci extension used as take-profit (was 1.272)
   min_reward_risk: 1.5
   min_score: 60
   use_fundamentals: true
@@ -59,9 +59,9 @@ risk:
   flatten_on_kill: true
 
 exits:
-  breakeven_at_r: 1.0
-  trail_atr_mult: 3.0
-  max_holding_days: 40
+  breakeven_at_r: 2.0      # stop to entry after 2R of profit
+  trail_atr_mult: 5.0      # ATR trail from the best close
+  max_holding_days: 0      # 0 = no time stop
 
 broker:
   name: paper               # stocks: paper (local simulator) | alpaca
