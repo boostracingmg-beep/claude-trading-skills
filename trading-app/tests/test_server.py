@@ -38,6 +38,7 @@ def test_dashboard_buttons_token_and_jobs(tmp_path):
     try:
         page = urllib.request.urlopen(url, timeout=10).read().decode()
         assert "Analisar mercado agora" in page and "Backtest de 15 anos" in page
+        assert "Carteira Momentum" in page
         assert _post(url + "/action/scan", {"token": "wrong"}) == 403
         assert _post(url + "/action/backtest", {"token": app.token}) == 200  # redirect followed
         for _ in range(100):
@@ -201,3 +202,16 @@ def test_daily_backtest_can_be_disabled(tmp_path):
     started = []
     app.start_job = lambda name: started.append(name) or True
     assert app.auto_tick(datetime(2026, 12, 14, 19, 5)) and started == ["run"]
+
+
+def test_market_summary_explains_crypto():
+    from autotrader.server import market_summary, watchlist_text
+
+    rows = [
+        {"symbol": "AAPL", "is_signal": True, "fundamental_score": 70},
+        {"symbol": "BTC-USD", "is_signal": False, "fundamental_score": 38},
+        {"symbol": "ETH-USD", "is_signal": False, "fundamental_score": 38},
+    ]
+    s = market_summary(rows)
+    assert "Cripto</b>: 2 analisado(s), 0 compra(s)" in s and "38 abaixo de 50" in s
+    assert "Cripto (2: BTC-USD, ETH-USD)" in watchlist_text(["AAPL", "BTC-USD", "ETH-USD"])

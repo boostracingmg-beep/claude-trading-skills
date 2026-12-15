@@ -88,3 +88,14 @@ shorts:
   stop_atr_mult: 2.0      # stop above entry
   reward_risk: 2.0        # target below entry
   risk_multipliers: {3: 0.5, 4: 0.75, 5: 1.0}
+
+# Second mode: monthly "Momentum 12-1" portfolio on its OWN paper account
+# (separate from the main strategy). Rebalances once a month after the month's
+# last closed bar. Shares the kill switch; its breaker blocks buys, never sells.
+momentum:
+  enabled: true
+  use_fundamentals: false # your choice: no fundamentals filter in this mode
+  capital: 10000          # simulated cash of this separate paper account
+  top_n: 5                # hold at most the 5 strongest assets
+  target_vol: 0.15        # aim for ~15% annual volatility (rest in cash)
+  max_weight: 0.25        # never more than 25% in one asset

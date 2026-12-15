@@ -45,6 +45,7 @@ LABELS = {
     "mean_reversion": "Reversão à média (z 2)",
     "momentum": "Momentum ROC 14 > 5%",
     "buy_hold": "Comprar e segurar",
+    "momentum_12_1": "Momentum 12-1 (nova, 2º modo)",
 }
 CLASSIC = [
     "sma_crossover",
@@ -228,7 +229,11 @@ def compare(data: dict[str, pd.DataFrame], cfg: AppConfig, macro=None) -> dict:
     """Run every contender on every symbol. Returns per-asset rows and a ranking."""
     rows = []
     cfgs = app_configs(cfg)
-    warmup = Backtester(cfg).strategy.warmup
+    bt = Backtester(cfg)
+    warmup = bt.strategy.warmup
+    fund_series = {}
+    if cfg.momentum.use_fundamentals:
+        fund_series, _missing = bt._fundamental_series(data, macro)
     for sym, df in data.items():
         if len(df) <= warmup + 50:
             continue
@@ -240,6 +245,13 @@ def compare(data: dict[str, pd.DataFrame], cfg: AppConfig, macro=None) -> dict:
         for name in CLASSIC:
             runs[name] = run_classic(name, df)
         runs["buy_hold"] = run_buy_hold(df, warmup)
+        from autotrader.momentum import single_asset
+
+        f_one = {sym: fund_series[sym]} if sym in fund_series else {}
+        mo = single_asset({sym: df}, f_one, cfg.momentum.use_fundamentals)
+        runs["momentum_12_1"] = Run(
+            mo.equity[mo.equity.index >= df.index[warmup]], mo.trade_returns
+        )
         for key, run in runs.items():
             rows.append({"symbol": sym, "strategy": key, **metrics(run, bpy)})
     return {"rows": rows, "ranking": rank(rows)}

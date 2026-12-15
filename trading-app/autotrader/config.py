@@ -111,6 +111,22 @@ class ShortConfig:
 
 
 @dataclass
+class MomentumModeConfig:
+    """Second strategy: monthly momentum portfolio on its own PAPER account.
+
+    Rules in momentum.py. The user chose to run it WITHOUT the fundamentals
+    filter (it did better out of sample that way, 2026-12-15).
+    """
+
+    enabled: bool = True
+    use_fundamentals: bool = False
+    capital: float = 10_000.0  # separate simulated account
+    top_n: int = 5
+    target_vol: float = 0.15
+    max_weight: float = 0.25
+
+
+@dataclass
 class AppConfig:
     universe: list[str] = field(
         default_factory=lambda: [
@@ -140,6 +156,7 @@ class AppConfig:
     exits: ExitConfig = field(default_factory=ExitConfig)
     broker: BrokerConfig = field(default_factory=BrokerConfig)
     shorts: ShortConfig = field(default_factory=ShortConfig)
+    momentum: MomentumModeConfig = field(default_factory=MomentumModeConfig)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -193,6 +210,11 @@ class AppConfig:
                 assert 0 <= hh < 24 and 0 <= mm < 60
             except (ValueError, AssertionError) as exc:
                 raise ConfigError("auto_run_time must be HH:MM, e.g. '19:00'") from exc
+        mo = self.momentum
+        if not 0 < mo.max_weight <= 0.5 or not 1 <= mo.top_n <= 20:
+            raise ConfigError("momentum.max_weight must be in (0, 0.5] and top_n in 1..20")
+        if not 0 < mo.target_vol <= 0.5 or mo.capital <= 0:
+            raise ConfigError("momentum.target_vol must be in (0, 0.5] and capital > 0")
         sh = self.shorts
         if not set(sh.markets) <= {"stock", "forex"}:
             raise ConfigError("shorts.markets may list only 'stock' and 'forex' (no crypto shorts)")
@@ -245,6 +267,7 @@ def load_config(path: str | Path | None) -> AppConfig:
             "exits": ExitConfig,
             "broker": BrokerConfig,
             "shorts": ShortConfig,
+            "momentum": MomentumModeConfig,
         }
         kwargs = {}
         for key, value in raw.items():

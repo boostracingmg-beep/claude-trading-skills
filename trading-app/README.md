@@ -198,6 +198,24 @@ posição continua protegida mesmo se o seu computador desligar).
 - Saídas nunca são bloqueadas, para que o risco sempre possa ser reduzido.
 - Chaves só por variáveis de ambiente, nunca em arquivo.
 
+### Segundo modo: carteira Momentum 12-1 (papel, separada)
+
+Roda ao lado da estratégia principal, numa conta de papel própria (10.000 simulados,
+em `state/momentum/`), para as duas nunca brigarem pela mesma posição.
+
+- Uma vez por mês, depois do último pregão do mês, escolhe os ativos com alta nos
+  últimos 12 meses (ignorando o último mês) e preço acima da média de 200 dias.
+- Fica com os 5 mais fortes, cada um com o mesmo risco (peso inverso à volatilidade),
+  no máximo 25% por ativo, mirando 15% de volatilidade ao ano; o resto fica em caixa.
+- Sem filtro de fundamentos neste modo (escolha sua). Para exigir fundamentos ≥ 50,
+  use `momentum.use_fundamentals: true` no `config.yaml`; para desligar, `enabled: false`.
+- Vende antes de comprar. O kill switch zera esta carteira também; o circuit breaker
+  bloqueia compras, nunca vendas.
+- Aparece no painel no card "Carteira Momentum" e no ranking de estratégias.
+- Fora da amostra (2018 em diante, 14 ativos): CAGR ~10%, Sharpe ~0,70, queda máxima
+  ~20%. Segurar todos os ativos rendeu mais (Sharpe ~0,97) com queda bem maior (~44%).
+  Resultado passado não garante resultado futuro.
+
 ## Abrir com um clique
 
 **Windows**

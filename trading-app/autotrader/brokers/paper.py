@@ -137,3 +137,17 @@ class PaperBroker(Broker):
             "filled",
             reason,
         )
+
+    def reduce(self, symbol, qty, ref_price, reason=""):
+        """Sell part of a long position (used by the monthly momentum rebalance)."""
+        pos = self.positions.get(symbol)
+        if not pos or pos["qty"] <= 0:
+            return OrderResult(ok=False, symbol=symbol, side="sell", message="no long position")
+        if qty >= pos["qty"] - 1e-9:
+            return self.close_position(symbol, ref_price, reason)
+        fill = ref_price * (1 - self.slippage)
+        pos["qty"] -= qty
+        self.cash += qty * fill - qty * self.commission
+        self.marks[symbol] = ref_price
+        self._save()
+        return OrderResult(True, uuid.uuid4().hex[:12], symbol, "sell", qty, fill, "filled", reason)

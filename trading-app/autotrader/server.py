@@ -31,6 +31,39 @@ JOB_LABELS = {
 }
 
 
+def watchlist_text(universe) -> str:
+    """'Monitorando: Ação (8), Cripto (3: BTC-USD, ...), Forex (3)'."""
+    groups: dict[str, list[str]] = {}
+    for s in universe:
+        groups.setdefault(LABELS_PT[asset_class(s)], []).append(s)
+    parts = [
+        f"{k} ({len(v)}: {', '.join(v)})" if len(v) <= 4 else f"{k} ({len(v)})"
+        for k, v in groups.items()
+    ]
+    return "Monitorando: " + "; ".join(parts) + "."
+
+
+def market_summary(rows) -> str:
+    """One line per market: analyzed, buy/sell signals and the main blocker."""
+    groups: dict[str, list[dict]] = {}
+    for r in rows:
+        groups.setdefault(LABELS_PT[asset_class(r["symbol"])], []).append(r)
+    items = []
+    for k, rs in groups.items():
+        buys = sum(1 for r in rs if r.get("is_signal"))
+        sells = sum(1 for r in rs if r.get("short_signal"))
+        txt = f"<b>{k}</b>: {len(rs)} analisado(s), {buys} compra(s), {sells} venda(s)"
+        if not buys and not sells:
+            low = [r for r in rs if (r.get("fundamental_score") or 0) < 50]
+            if len(low) == len(rs):
+                f = max(r.get("fundamental_score") or 0 for r in rs)
+                txt += f" (fundamentos {f:.0f} abaixo de 50 bloqueiam a compra)"
+            else:
+                txt += " (gráfico sem confluências suficientes)"
+        items.append(txt)
+    return "<p class='sub'>" + " · ".join(items) + "</p>"
+
+
 def _px(v) -> str:
     return "—" if v is None else f"{v:,.2f}"
 
@@ -51,6 +84,13 @@ class App:
         self.last_backtest: Path | None = self._latest_report()
         self._fund_cache: dict = {}
         self._last_status: dict | None = None
+        self.momentum = None
+        if cfg.momentum.enabled:
+            from autotrader.momentum_live import MomentumEngine
+
+            self.momentum = MomentumEngine(
+                cfg, base, self.engine.provider, self.engine.fundamentals_fn
+            )
         self._last_tick = float("-inf")
         comps = (
             sorted(self.reports_dir.glob("autotrader_comparacao_*.html"))
@@ -98,6 +138,8 @@ class App:
                 with self.lock:
                     rep = self.engine.run_once()
                     write_dashboard(self.cfg, self.base, self.engine)
+                    if self.momentum is not None:
+                        self.momentum.run_once()
                 self.last_run = {
                     "entries": rep.entries,
                     "exits": rep.exits,
@@ -142,6 +184,59 @@ class App:
             f"{m.get('benchmark_cagr_pct')}%), drawdown {m.get('max_drawdown_pct')}%, "
             f"{m.get('trades')} operações."
         )
+
+    def momentum_card(self) -> str:
+        if self.momentum is None:
+            return ""
+        if self.lock.acquire(timeout=0.3):
+            try:
+                st = self.momentum.status()
+                self._last_momentum = st
+            finally:
+                self.lock.release()
+        else:
+            st = getattr(self, "_last_momentum", None)
+            if st is None:
+                return ""
+        cls = "up" if st["return_pct"] > 0 else ("down" if st["return_pct"] < 0 else "")
+        out = "<section class='card'><h2>Carteira Momentum (papel, separada)</h2>"
+        out += (
+            f"<p>Patrimônio <b>{st['equity']:,.2f}</b> de {st['capital']:,.0f} · "
+            f"<span class='{cls}'>{st['return_pct']:+.2f}%</span> · caixa {st['cash']:,.2f}</p>"
+        )
+        if st["breaker"]:
+            out += f"<p class='warn'>Circuit breaker: {html.escape(st['breaker'])} (só vende)</p>"
+        rows = sorted(st["positions"], key=lambda p: -p["weight"])
+        if rows:
+            out += "<div class='scroll'><table><thead><tr><th>Ativo</th><th>Peso</th>"
+            out += "<th>Entrada</th><th>Preço</th><th>P/L $</th><th>P/L %</th></tr></thead><tbody>"
+            for p in rows:
+                c = "up" if p["pnl"] > 0 else ("down" if p["pnl"] < 0 else "")
+                out += (
+                    f"<tr><td>{html.escape(p['symbol'])}</td><td>{p['weight']:.0%}</td>"
+                    f"<td>{_px(p['entry'])}</td><td>{_px(p['price'])}</td>"
+                    f"<td class='{c}'>{p['pnl']:+,.2f}</td>"
+                    f"<td class='{c}'>{(p['pnl_pct'] or 0):+.2f}%</td></tr>"
+                )
+            out += "</tbody></table></div>"
+        else:
+            out += "<p class='sub'>Sem posições: 100% em caixa.</p>"
+        last = st["last_rebalance"] or "ainda não"
+        mc = self.cfg.momentum
+        out += (
+            f"<p class='sub'>Rebalanceia uma vez por mês, depois do último pregão do mês. "
+            f"Último rebalanceio: {html.escape(str(last))}. Regras: alta de 12 meses "
+            "(sem o último mês) + preço acima da média de 200 dias; "
+            f"os {mc.top_n} melhores, cada um com o mesmo risco, até {mc.max_weight:.0%} por ativo, "
+            f"mirando {mc.target_vol:.0%} de volatilidade ao ano. "
+            + (
+                "Exige fundamentos ≥ 50."
+                if mc.use_fundamentals
+                else "Sem filtro de fundamentos (sua escolha)."
+            )
+            + "</p></section>"
+        )
+        return out
 
     def backtest_card(self) -> str:
         """Daily backtest summary: today vs the previous run, so drift is visible."""
@@ -243,6 +338,12 @@ class App:
 
                 rep = self.engine.run_once()
                 write_dashboard(self.cfg, self.base, self.engine)
+            if self.momentum is not None:
+                try:
+                    self.momentum.run_once()
+                except Exception as exc:  # the main strategy must keep running
+                    traceback.print_exc()
+                    self.engine.journal.event(f"momentum error: {exc}", "warning")
             self.tick_info = {
                 "time": datetime.now().strftime("%H:%M"),
                 "exits": len(exits) + (len(rep.exits) if rep else 0),
@@ -267,7 +368,7 @@ class App:
     def schedule_text(self) -> str:
         from autotrader.markets import open_markets
 
-        parts = []
+        parts = [watchlist_text(self.cfg.universe)]
         if self.cfg.continuous:
             kinds = {asset_class(s) for s in self.cfg.universe}
             opened = [LABELS_PT[k] for k in open_markets(kinds)]
@@ -414,7 +515,10 @@ class App:
             )
         out += "</section>"
         if self.scan_rows:
-            out += "<section class='card'><h2>Análise de agora</h2><div class='scroll'><table>"
+            out += "<section class='card'><h2>Análise de agora</h2>" + market_summary(
+                self.scan_rows
+            )
+            out += "<div class='scroll'><table>"
             out += (
                 "<thead><tr><th>Ativo</th><th>Tipo</th><th>Score</th><th>Confl.</th><th>Fund. (60%)</th>"
                 "<th>Gráfico (40%)</th><th>Sinal</th><th>Preço</th>"
@@ -458,7 +562,9 @@ class App:
         else:
             status = {"mode_label": mode_label(self.cfg), "account": {}, "halted": ""}
         status["interactive"] = True
-        page = dashboard_html(status, extra_top=self.actions_html() + self.backtest_card())
+        page = dashboard_html(
+            status, extra_top=self.actions_html() + self.momentum_card() + self.backtest_card()
+        )
         page = page.replace(
             "</form>", f"<input type='hidden' name='token' value='{self.token}'></form>"
         )
