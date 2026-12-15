@@ -87,9 +87,9 @@ def test_cross_entry_mode_and_exit():
     f = FeatureCache(df, cfg.strategy)
     assert f.cross_up.any() and f.cross_down.any()
     assert not (f.cross_up & f.cross_down).any()
-    strat = ConfluenceStrategy(cfg.strategy)
+    strategy = ConfluenceStrategy(cfg.strategy)
     i = int(np.flatnonzero(f.candidate)[0])
-    a = strat.analyze("AAA", df, None, f, i)
+    a = strategy.analyze("AAA", df, None, f, i)
     assert a.fib_ok and a.stop < a.entry < a.target
     res = Backtester(cfg).run({"AAA": df})
     assert any(t.reason == "cross_exit" for t in res.trades)
