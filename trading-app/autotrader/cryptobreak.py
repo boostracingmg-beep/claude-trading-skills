@@ -263,3 +263,55 @@ class CryptoBreakoutEngine:
             "closed_trades": len(trades),
             "breaker": self.guard.state.breaker_reason if self.guard.state.breaker_tripped else "",
         }
+
+
+# ------------------------------------------------------------------ backtest
+COST = 0.0015  # 0.10% fee + 0.05% slippage per side
+FUNDING_PER_DAY = 0.0003  # shorts: 0.01% every 8 h
+
+
+def backtest(df: pd.DataFrame, cfg: CryptoBreakoutConfig, capital: float = 10_000.0) -> pd.Series:
+    """Daily equity of the rules on one coin: enter at the next open, stop/target
+    checked on each bar's high/low (stop first), time stop, flip on the opposite
+    signal. Same rules as the live engine."""
+    f = features(df, cfg)
+    sig = signals(df, cfg).to_numpy()
+    o, h, lo, c = (df[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
+    atr = f["atr"].to_numpy()
+    eq, pos, curve = 1.0, 0, []
+    entry = stop = tgt = frac = 0.0
+    ei = 0
+    start = max(cfg.trend_sma, cfg.lookback, cfg.atr_period) + 1
+    for i in range(len(c)):
+        if i < start:
+            curve.append(eq)
+            continue
+        if pos:
+            ex = None
+            if pos == 1:
+                if lo[i] <= stop:
+                    ex = min(o[i], stop)
+                elif h[i] >= tgt:
+                    ex = max(o[i], tgt)
+            else:
+                if h[i] >= stop:
+                    ex = max(o[i], stop)
+                elif lo[i] <= tgt:
+                    ex = min(o[i], tgt)
+            held = i - ei
+            if ex is None and (held >= cfg.max_hold_days or sig[i] == -pos):
+                ex = c[i]
+            if ex is not None:
+                fund = FUNDING_PER_DAY * held if pos == -1 else 0.0
+                eq *= 1 + frac * (pos * (ex / entry - 1) - 2 * COST - fund)
+                pos = 0
+        mark = eq
+        if pos:
+            mark = eq * (1 + frac * pos * (c[i] / entry - 1))
+        curve.append(mark)
+        if not pos and i + 1 < len(c) and sig[i] != 0 and atr[i] > 0:
+            pos, ei, entry = int(sig[i]), i + 1, o[i + 1]
+            dist = cfg.stop_atr * atr[i]
+            stop, tgt = entry - pos * dist, entry + pos * cfg.target_r * dist
+            frac = min(cfg.max_position_frac, cfg.risk_pct / 100 / (dist / entry))
+    return pd.Series(curve, index=df.index) * capital

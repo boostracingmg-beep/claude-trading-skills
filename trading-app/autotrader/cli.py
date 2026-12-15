@@ -177,6 +177,89 @@ def run_compare(cfg: AppConfig, base: Path, source: str, symbols=None, years: in
     return path, out
 
 
+def strategy_curves(cfg: AppConfig, data: dict, macro=None) -> dict:
+    """Backtested daily equity of the 3 strategies, each on its slice of the capital."""
+    import pandas as pd
+
+    from autotrader import cryptobreak, momentum
+    from autotrader.backtest import Backtester
+
+    curves = {}
+    stock_like = {s: df for s, df in data.items() if s in cfg.universe}
+    curves["App principal"] = (
+        Backtester(cfg, starting_cash=10_000).run(stock_like, None, macro=macro).equity
+    )
+    if cfg.momentum.enabled:
+        mo = momentum.run(
+            stock_like,
+            None,
+            momentum.MomentumConfig(
+                top_n=cfg.momentum.top_n,
+                target_vol=cfg.momentum.target_vol,
+                max_weight=cfg.momentum.max_weight,
+            ),
+            use_fundamentals=cfg.momentum.use_fundamentals,
+        )
+        curves["Carteira Momentum"] = mo.equity
+    if cfg.crypto_breakout.enabled:
+        parts = [
+            cryptobreak.backtest(
+                data[s], cfg.crypto_breakout, 10_000 / len(cfg.crypto_breakout.symbols)
+            )
+            for s in cfg.crypto_breakout.symbols
+            if s in data
+        ]
+        if parts:
+            curves["Rompimento BTC"] = pd.concat(parts, axis=1).ffill().sum(axis=1)
+    return curves
+
+
+def run_quant(cfg: AppConfig, base: Path, source: str, years: int = 25):
+    """Quant report (metrics, VaR, correlation, Monte Carlo, walk-forward). Returns (path, res)."""
+    from autotrader import quant
+    from autotrader.data import make_provider, parallel_map
+
+    provider = make_provider(base / cfg.data_dir, source)
+    end = date.today()
+    start = end - timedelta(days=int(365.25 * (years + 1)))
+    symbols = sorted(set(cfg.universe) | set(cfg.crypto_breakout.symbols))
+    data, errors = parallel_map(lambda s: provider.history(s, start, end), symbols)
+    for s, exc in errors.items():
+        print(f"warning: skipping {s}: {exc}", file=sys.stderr)
+    if not data:
+        raise RuntimeError("no data loaded (check the internet connection and symbols)")
+    curves = strategy_curves(cfg, data, make_macro(cfg, base))
+    al = cfg.allocation
+    w = {
+        "App principal": al.app,
+        "Carteira Momentum": al.momentum,
+        "Rompimento BTC": al.crypto_breakout,
+    }
+    res = quant.analyze(curves, {k: w[k] for k in curves})
+    first = min(df.index[0] for df in data.values()).date()
+    period = f"{len(data)} ativos · {first} → {end} · fatias de 1/3 rebalanceadas por mês"
+    folder = base / "reports"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"autotrader_quant_{end.isoformat()}.html"
+    path.write_text(quant.report_html(res, period), encoding="utf-8")
+    return path, res
+
+
+def cmd_quant(cfg: AppConfig, args, base: Path) -> int:
+    try:
+        path, res = run_quant(cfg, base, args.source, args.years)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    for name, m in res["metrics"].items():
+        print(
+            f"{name:<22} cagr {m.get('cagr', 0):6.2f}%  sharpe {m.get('sharpe', 0):5.2f}  "
+            f"maxdd {m.get('max_dd', 0):6.1f}%  cvar95 {m.get('cvar95', 0):5.2f}%"
+        )
+    print(f"report: {path}")
+    return 0
+
+
 def cmd_compare(cfg: AppConfig, args, base: Path) -> int:
     try:
         path, out = run_compare(cfg, base, args.source, args.symbols, args.years)
@@ -378,6 +461,9 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("--symbols", nargs="+")
     cp.add_argument("--years", type=int, default=15)
 
+    q = sub.add_parser("quant", help="quant analysis of the 3 strategies and the portfolio")
+    q.add_argument("--years", type=int, default=25)
+
     s = sub.add_parser("scan", help="analyze symbols now (no orders)")
     s.add_argument("--symbols", nargs="+")
     s.add_argument("--no-fundamentals", action="store_true")
@@ -406,6 +492,7 @@ COMMANDS = {
     "scan": cmd_scan,
     "run": cmd_run,
     "compare": cmd_compare,
+    "quant": cmd_quant,
     "dashboard": cmd_dashboard,
     "serve": cmd_serve,
     "kill": cmd_kill,

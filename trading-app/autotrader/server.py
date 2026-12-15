@@ -28,6 +28,7 @@ JOB_LABELS = {
     "backtest": "Backtest de 15 anos",
     "daily": "Ciclo do dia + backtest",
     "compare": "Comparar estratégias",
+    "quant": "Análise quantitativa",
 }
 
 
@@ -103,6 +104,12 @@ class App:
             else []
         )
         self.last_compare: Path | None = comps[-1] if comps else None
+        qs = (
+            sorted(self.reports_dir.glob("autotrader_quant_*.html"))
+            if self.reports_dir.exists()
+            else []
+        )
+        self.last_quant: Path | None = qs[-1] if qs else None
         self.tick_info: dict | None = None
         self._last_live: tuple[list, float | None] = ([], None)
 
@@ -170,6 +177,16 @@ class App:
                 self.last_compare = path
                 top = out["ranking"][0]["label"] if out["ranking"] else "—"
                 msg = f"Comparação pronta: 1º lugar {top}. Abra o relatório abaixo."
+            elif name == "quant":
+                from autotrader.cli import run_quant
+
+                path, res = run_quant(self.cfg, self.base, self.source)
+                self.last_quant = path
+                m = res["metrics"].get("Carteira (1/3 cada)", {})
+                msg = (
+                    f"Análise pronta: carteira {m.get('cagr', 0):.1f}% ao ano, Sharpe "
+                    f"{m.get('sharpe', 0):.2f}, queda máx. {m.get('max_dd', 0):.1f}%. Abra abaixo."
+                )
             else:
                 raise ValueError(name)
             self.job.update(state="done", message=msg)
@@ -594,6 +611,7 @@ class App:
         )
         out += self._form("/action/backtest", "📈 " + JOB_LABELS["backtest"])
         out += self._form("/action/compare", "🏆 " + JOB_LABELS["compare"])
+        out += self._form("/action/quant", "📐 " + JOB_LABELS["quant"])
         out += "</div>"
         out += (
             "<p><a class='link' href='/chart'>📊 Ver gráficos ao vivo com os indicadores →</a></p>"
@@ -611,6 +629,11 @@ class App:
             out += (
                 f"<p><a class='link' href='/reports/{self.last_backtest.name}' target='_blank'>"
                 "Abrir último relatório de backtest →</a></p>"
+            )
+        if getattr(self, "last_quant", None):
+            out += (
+                f"<p><a class='link' href='/reports/{self.last_quant.name}' target='_blank'>"
+                "Abrir última análise quantitativa →</a></p>"
             )
         if self.last_compare:
             out += (
